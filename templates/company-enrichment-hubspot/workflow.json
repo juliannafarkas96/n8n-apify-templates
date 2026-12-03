@@ -1,0 +1,235 @@
+{
+  "name": "Enrich a new HubSpot company with registry, DNS and tech data",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -280
+      ],
+      "parameters": {
+        "content": "## Enrich a new HubSpot company\nWhen HubSpot creates or updates a company, looks up its domain and writes back registry, DNS/email, tech-stack and hiring-signal data as custom HubSpot properties — no manual research.\n\nPowered by the [Company Data Finder by Domain](https://apify.com/accountable_eel/company-domain-enrichment) Apify actor.",
+        "height": 410,
+        "width": 360
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        20
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on \"Enrich company\" (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`).\n2. Add your HubSpot credential on \"Update HubSpot\".\n3. In HubSpot, create the custom company properties listed on the \"Update HubSpot\" note (or rename the ones in that node to match properties you already have).\n4. Point this workflow's webhook URL at a HubSpot workflow with a \"Trigger a webhook\" action, firing on company creation.\n5. Activate.",
+        "height": 300,
+        "width": 330
+      }
+    },
+    {
+      "id": "sticky-webhook",
+      "name": "Webhook note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -280
+      ],
+      "parameters": {
+        "content": "## Point this at HubSpot\nIn a HubSpot workflow (Automation -> Workflows), add a \"Trigger a webhook\" action on your new-company workflow, pointing at this node's Production URL. Include the company's `domain` property and its `hs_object_id` in the webhook payload — this template reads both from `{{$json.body}}`.",
+        "height": 420,
+        "width": 810
+      }
+    },
+    {
+      "id": "sticky-eu",
+      "name": "Coverage note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        260
+      ],
+      "parameters": {
+        "content": "## What this actually checks\nThis is domain-level enrichment (RDAP registration, DNS/email provider, tech stack, hiring signal) — it does NOT look up a VAT number or an EU company registry record. RDAP registration data exists for any domain worldwide, not only EU ones. If your workflow needs a VAT check, run that separately.",
+        "height": 350,
+        "width": 360
+      }
+    },
+    {
+      "id": "sticky-hubspot-props",
+      "name": "HubSpot properties note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        -280
+      ],
+      "parameters": {
+        "content": "## HubSpot custom properties used\nCreate these on the Company object first (Settings -> Properties), or rename them in \"Update HubSpot\" to match your own:\n- `domain_registrar`\n- `domain_registered_at`\n- `email_provider`\n- `tech_stack`\n- `hiring_signal`",
+        "height": 370,
+        "width": 320
+      }
+    },
+    {
+      "id": "webhook-trigger",
+      "name": "New HubSpot Company",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -280,
+        180
+      ],
+      "webhookId": "new-hubspot-company",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-hubspot-company",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "get-domain",
+      "name": "Get domain from payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -40,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1a1b1c1-0001-4000-8000-000000000001",
+              "name": "domain",
+              "type": "string",
+              "value": "={{$json.body.domain}}"
+            },
+            {
+              "id": "a1a1b1c1-0001-4000-8000-000000000002",
+              "name": "hubspotCompanyId",
+              "type": "string",
+              "value": "={{$json.body.hs_object_id}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-enrich",
+      "name": "Enrich company",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-domain-enrichment/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [\"{{$json.domain}}\"],\n  \"columns\": [\"registration\", \"dns\", \"techStack\", \"hiring\", \"emailRoute\"]\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "update-hubspot",
+      "name": "Update HubSpot",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "resource": "company",
+        "operation": "update",
+        "companyId": "={{$('Get domain from payload').item.json.hubspotCompanyId}}",
+        "updateFields": {
+          "customPropertiesUi": {
+            "customPropertiesValues": [
+              {
+                "property": "domain_registrar",
+                "value": "={{$json.registration?.registrar ?? ''}}"
+              },
+              {
+                "property": "domain_registered_at",
+                "value": "={{$json.registration?.registeredAt ?? ''}}"
+              },
+              {
+                "property": "email_provider",
+                "value": "={{$json.dns?.emailProvider ?? $json.emailRoute?.emailProvider ?? ''}}"
+              },
+              {
+                "property": "tech_stack",
+                "value": "={{($json.techStack?.detected ?? []).map(t => t.name).join(', ')}}"
+              },
+              {
+                "property": "hiring_signal",
+                "value": "={{$json.hiring?.atsDetected ? ($json.hiring.openRoles + ' open roles (' + $json.hiring.atsPlatform + ')') : 'no ATS detected'}}"
+              }
+            ]
+          }
+        }
+      },
+      "credentials": {
+        "hubspotAppToken": {
+          "name": "HubSpot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "New HubSpot Company": {
+      "main": [
+        [
+          {
+            "node": "Get domain from payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get domain from payload": {
+      "main": [
+        [
+          {
+            "node": "Enrich company",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich company": {
+      "main": [
+        [
+          {
+            "node": "Update HubSpot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

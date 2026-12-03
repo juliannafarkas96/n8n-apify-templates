@@ -1,0 +1,735 @@
+{
+  "name": "Weekly competitor war room for your Shopify brand: catalog, ads and followers",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Shopify competitor war room\n\nFor ecommerce brands that want one Monday email on what up to 5 competitors changed.\n\n### How it works\n1. Reads your competitor list (Shopify domain, TikTok handle, X handle) and last week's numbers from a Google Sheet.\n2. Four Apify actors run in parallel: Shopify catalog changes (delta mode), ads started or stopped, TikTok followers, X followers.\n3. A Code node builds one dossier per competitor. An AI writes a short brief with 3 actions for your brand, using only numbers from the dossier.\n4. One HTML email goes out, briefs are archived, and this week's numbers are saved for next Monday.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on the four HTTP Request nodes.\n2. Make a Google Sheet with tabs `History` (date, competitor, tiktokFollowers, xFollowers, adsPlatforms, shopifyChanges) and `Briefs` (date, competitor, brief). Select it on all three Sheets nodes.\n3. In \"Your competitors\", write one line each: `shopify-domain | tiktok-handle | x-handle`.\n4. Add your OpenAI key (or swap in Gemini, which has a free tier) and your address in \"Email the war room brief\".\n5. Activate. The first run saves a baseline and reports no catalog changes.\n\n### Customization\n`productsPerStore` and `minPriceChangePct` in the Shopify node control cost. About $0.12-$0.40 per weekly run for 5 competitors.\n\nMade by the actors' author.",
+        "height": 710,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Competitors and last week\nOne line per competitor, then last week's numbers from the `History` tab. The first run finds it empty and says so instead of inventing a trend.",
+        "height": 390,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Four checks in parallel\nShopify catalog changes (delta mode), ads started or stopped, TikTok and X follower counts. Meta, Microsoft and Snapchat ad checks are off by default.",
+        "height": 1113,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - One brief per competitor\nA Code node builds the dossier. The AI writes a verdict, Catalog, Advertising, Audience and exactly 3 actions, and may not use any number that is not in the dossier.",
+        "height": 633,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2520,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Email and memory\nStitches one HTML email, archives each brief and appends this week's counts to `History`. Keep that branch: next Monday's growth depends on it.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Every Monday morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-competitors",
+      "name": "Your competitors",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c0000001-0000-4000-8000-000000000001",
+              "name": "competitors",
+              "type": "string",
+              "value": "allbirds.com | allbirds | Allbirds\ngymshark.com | gymshark | Gymshark\nrothys.com | rothys | rothys"
+            },
+            {
+              "id": "c0000001-0000-4000-8000-000000000002",
+              "name": "productsPerStore",
+              "type": "number",
+              "value": 250
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "read-history",
+      "name": "Read last week's history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "",
+          "cachedResultName": "Competitor war room"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "History"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bundle-history",
+      "name": "Bundle last week's history",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1690,
+        200
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "history",
+        "options": {}
+      }
+    },
+    {
+      "id": "http-shopify",
+      "name": "Shopify: launches, price moves, stock-outs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1990,
+        203
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~shopify-product-monitor/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ stores: $('Your competitors').first().json.competitors.split('\\n').map(l => l.split('|')).filter(p => (p[0] || '').trim()).map(p => p[0].trim()), maxProducts: Number($('Your competitors').first().json.productsPerStore), deltaMode: true, deltaName: 'warroom-' + $workflow.id, alertOn: ['new', 'price-drop', 'price-rise', 'back-in-stock', 'out-of-stock'], skipFirstRun: true, minPriceChangePct: 3, quietRunOutput: 'summary', expandRows: true, onlyFound: true, columns: ['store', 'monitorStatus', 'newCount', 'priceDropCount', 'priceRiseCount', 'backInStockCount', 'outOfStockCount', 'title', 'variantTitle', 'vendor', 'productType', 'url', 'price', 'compareAtPrice', 'discountPct', 'currency', 'available'], proxyConfiguration: { useApifyProxy: false } }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-ads",
+      "name": "Ads: started or stopped advertising",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1990,
+        443
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ domains: $('Your competitors').first().json.competitors.split('\\n').map(l => l.split('|')).filter(p => (p[0] || '').trim()).map(p => p[0].trim()), onlyFound: false, checkGoogleAds: true, checkLinkedinAds: true, checkMetaAds: false, checkMicrosoftAds: false, checkSnapchatAds: false, columns: ['advertiserName', 'googleAdsFound', 'googleAdsCount', 'googleAdsLast30Days', 'googleAdsReason', 'linkedinAdsFound', 'linkedinAdsCount', 'linkedinAdsReason', 'anyAds', 'platformsActive', 'sampleAdUrls'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-tiktok",
+      "name": "TikTok: follower counts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1990,
+        683
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tiktok-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $('Your competitors').first().json.competitors.split('\\n').map(l => l.split('|')).filter(p => (p[0] || '').trim()).map(p => (p[1] || '').trim().replace(/^@/, '')).filter(s => s), onlyFound: true, columns: ['handle', 'nickname', 'followerCount', 'followingCount', 'heartCount', 'videoCount', 'bioLink'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-x",
+      "name": "X: follower counts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1990,
+        923
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~x-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $('Your competitors').first().json.competitors.split('\\n').map(l => l.split('|')).filter(p => (p[0] || '').trim()).map(p => (p[2] || '').trim().replace(/^@/, '')).filter(s => s), onlyFound: true, deltaMode: true, alertOnChangeOnly: false, deltaName: 'warroom-x-' + $workflow.id, columns: ['handle', 'displayName', 'followersCount', 'followingCount', 'tweetCount', 'followersDelta', 'followersDeltaPct', 'tweetsDelta', 'previousSnapshotAt', 'daysSincePrevious', 'profileUrl'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "merge-four",
+      "name": "Bring the four checks together",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2270,
+        683
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 4
+      }
+    },
+    {
+      "id": "code-dossier",
+      "name": "Build one dossier per competitor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2590,
+        203
+      ],
+      "parameters": {
+        "jsCode": "// One dossier per competitor: this week's rows from the four actors, plus\n// last week's numbers read out of the History tab.\nconst cfg = $('Your competitors').first().json;\nconst history = $('Bundle last week\\'s history').first().json.history || [];\nconst rows = $input.all().map((i) => i.json);\n\n// Tell the four row shapes apart. Each actor returns its own keys.\nconst isShopify = (r) => r.monitorStatus !== undefined || r.store !== undefined;\nconst isAds = (r) => r.anyAds !== undefined || r.platformsActive !== undefined;\nconst isTiktok = (r) => r.followerCount !== undefined && r.heartCount !== undefined;\nconst isX = (r) => r.followersCount !== undefined && r.tweetCount !== undefined;\n\nconst bare = (v) => String(v || '')\n  .replace(/^https?:\\/\\//i, '')\n  .replace(/^www\\./i, '')\n  .replace(/\\/.*$/, '')\n  .trim()\n  .toLowerCase();\nconst handle = (v) => String(v || '').replace(/^@/, '').trim().toLowerCase();\n// A missing Sheet cell must stay null, never become 0 - a 0 would be read as\n// \"they had no followers last week\" and reported as infinite growth.\nconst num = (v) => {\n  if (v === null || v === undefined) return null;\n  const cleaned = String(v).replace(/[^0-9.-]/g, '');\n  if (cleaned === '' || cleaned === '-') return null;\n  const n = Number(cleaned);\n  return Number.isFinite(n) ? n : null;\n};\n\n// The History tab grows one row per competitor per week. Keep the newest row\n// per competitor so re-runs in the same week don't double-count.\nconst lastWeek = {};\nfor (const h of history) {\n  const key = bare(h.competitor);\n  if (!key) continue;\n  const when = String(h.date || '');\n  if (!lastWeek[key] || when > String(lastWeek[key].date || '')) lastWeek[key] = h;\n}\n\nconst MAX_EXAMPLES = 6;\nconst out = [];\n\nfor (const parts of String(cfg.competitors || '').split('\\n')) {\n  const p = parts.split('|');\n  const domain = bare(p[0]);\n  if (!domain) continue;\n  const tiktokHandle = handle(p[1]);\n  const xHandle = handle(p[2]);\n  const prev = lastWeek[domain] || {};\n\n  // ---- Shopify catalog ----\n  const shopRows = rows.filter((r) => isShopify(r) && bare(r.store) === domain);\n  const summary = shopRows[0] || {};\n  const changed = shopRows.filter((r) => r.changeType && r.changeType !== 'unchanged');\n  // Biggest price moves first, then everything else, so the examples are the\n  // ones worth writing about.\n  changed.sort((a, b) => Math.abs(num(b.priceDeltaPct) || 0) - Math.abs(num(a.priceDeltaPct) || 0));\n  const changes = changed.slice(0, MAX_EXAMPLES).map((r) => ({\n    changeType: r.changeType,\n    title: r.title,\n    variantTitle: r.variantTitle,\n    productType: r.productType,\n    price: r.price,\n    previousPrice: r.previousPrice,\n    priceDeltaPct: r.priceDeltaPct,\n    discountPct: r.discountPct,\n    currency: r.currency,\n    available: r.available,\n    url: r.url,\n  }));\n\n  // ---- Ads ----\n  const adsRow = rows.find((r) => isAds(r) && bare(r.query) === domain) || {};\n  const nowActive = Array.isArray(adsRow.platformsActive) ? adsRow.platformsActive : [];\n  const prevActive = String(prev.adsPlatforms || '')\n    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n  const haveHistory = Object.keys(prev).length > 0;\n\n  // ---- Social ----\n  const ttRow = tiktokHandle\n    ? rows.find((r) => isTiktok(r) && handle(r.handle) === tiktokHandle) || {}\n    : {};\n  const xRow = xHandle\n    ? rows.find((r) => isX(r) && handle(r.handle) === xHandle) || {}\n    : {};\n  const ttPrev = num(prev.tiktokFollowers);\n  const xPrev = num(prev.xFollowers);\n  const ttNow = num(ttRow.followerCount);\n  const xNow = num(xRow.followersCount);\n  const pct = (now, before) =>\n    now !== null && before !== null && before > 0\n      ? Math.round(((now - before) / before) * 1000) / 10\n      : null;\n\n  out.push({\n    competitor: domain,\n    weekOf: $now.toFormat('yyyy-LL-dd'),\n    // For the History append branch.\n    historyRow: {\n      tiktokFollowers: ttNow,\n      xFollowers: xNow,\n      adsPlatforms: nowActive.join(', '),\n      shopifyChanges: changed.length,\n    },\n    dossier: {\n      competitor: domain,\n      tiktokHandle: tiktokHandle || null,\n      xHandle: xHandle || null,\n      shopify: {\n        status: summary.monitorStatus || null,\n        counts: {\n          new: num(summary.newCount),\n          priceDrop: num(summary.priceDropCount),\n          priceRise: num(summary.priceRiseCount),\n          backInStock: num(summary.backInStockCount),\n          outOfStock: num(summary.outOfStockCount),\n        },\n        changedVariants: changed.length,\n        changes,\n      },\n      ads: {\n        advertiserName: adsRow.advertiserName || null,\n        nowActive,\n        // Started / stopped only mean something once there is a previous week.\n        started: haveHistory ? nowActive.filter((x) => !prevActive.includes(x)) : [],\n        stopped: haveHistory ? prevActive.filter((x) => !nowActive.includes(x)) : [],\n        comparedWithLastWeek: haveHistory,\n        googleAdsLast30Days: num(adsRow.googleAdsLast30Days),\n        linkedinAdsCount: num(adsRow.linkedinAdsCount),\n        notes: [adsRow.googleAdsReason, adsRow.linkedinAdsReason].filter(Boolean),\n      },\n      social: {\n        tiktok: tiktokHandle\n          ? {\n              followers: ttNow,\n              followersLastWeek: ttPrev,\n              followersDelta: ttNow !== null && ttPrev !== null ? ttNow - ttPrev : null,\n              followersDeltaPct: pct(ttNow, ttPrev),\n              videoCount: num(ttRow.videoCount),\n              totalLikes: num(ttRow.heartCount),\n            }\n          : null,\n        x: xHandle\n          ? {\n              followers: xNow,\n              followersLastWeek: xPrev,\n              // The X actor keeps its own week-over-week memory as well; both\n              // are reported so a missing Sheet row is not a blind spot.\n              followersDelta:\n                xNow !== null && xPrev !== null ? xNow - xPrev : num(xRow.followersDelta),\n              followersDeltaPct: pct(xNow, xPrev) !== null ? pct(xNow, xPrev) : num(xRow.followersDeltaPct) ?? null,\n              tweetsThisWeek: num(xRow.tweetsDelta),\n              tweetCount: num(xRow.tweetCount),\n            }\n          : null,\n      },\n    },\n  });\n}\n\nreturn out.map((json) => ({ json }));\n"
+      }
+    },
+    {
+      "id": "write-brief",
+      "name": "Write the competitor brief",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2870,
+        203
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Competitor dossier:\n\n{{ JSON.stringify($json.dossier) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You write a weekly \"competitor war room\" brief for the owner of a direct-to-consumer Shopify brand. You are given one competitor's dossier as JSON. Nothing else. Write about that one competitor only.\n\nHow to read the dossier:\n- `competitor` is the competitor's store domain. `tiktokHandle` and `xHandle` may be null, which means that platform is not tracked for them.\n- `shopify.changes` lists catalog changes since last week, each with `changeType` (one of new, price-drop, price-rise, back-in-stock, out-of-stock), `title`, `variantTitle`, `price`, `previousPrice`, `priceDeltaPct`, `discountPct`, `currency`, `available` and `url`. It is capped at 6 examples; `shopify.changedVariants` is the true total and `shopify.counts` has the totals per change type. `shopify.status` is \"CHANGES\" when the catalog moved, \"NO_CHANGES\" when it did not, \"FIRST_RUN\" when this is the first week and no comparison is possible yet, and null when the store could not be read at all.\n- `ads.nowActive` lists the ad platforms the competitor is on right now. `ads.started` and `ads.stopped` are platforms gained or lost since last week, and are only meaningful when `ads.comparedWithLastWeek` is true. `ads.googleAdsLast30Days` and `ads.linkedinAdsCount` are counts of ads in those platforms' public ad libraries. `ads.notes` explains any platform that could not be checked.\n- `social.tiktok` and `social.x` each have `followers`, `followersLastWeek`, `followersDelta` and `followersDeltaPct`. A null `followersLastWeek` means there is no history yet: say \"first week of tracking\" and do not invent a trend. A null platform object means it is not tracked.\n\nWrite an HTML fragment. No <html>, <head>, <body> or <style> tags, no markdown, no code fences. Use only <h3>, <h4>, <p>, <ul>, <li>, <strong> and <a href>. Structure it exactly like this:\n\n1. An <h3> with the competitor's domain and a six-to-ten-word verdict on their week.\n2. <h4>Catalog</h4> then a <ul> of at most six bullets, or one short <p> if little happened: what they launched, what they discounted and by how much, what went out of stock. Quote real product titles and real prices with their currency, and link a product with <a href> where you have a url. If `shopify.changedVariants` is larger than the number of examples, say how many more there were. If nothing moved, say so in one line.\n3. <h4>Advertising</h4> one or two sentences: where they are advertising, and specifically anything they started or stopped this week. A platform they just started is the most important sentence in the whole brief - lead the section with it.\n4. <h4>Audience</h4> one or two sentences: follower counts and this week's change, written readably (29,959 followers, +1.2%).\n5. <h4>Do this week</h4> a <ul> of exactly three <li> actions for the reader's own brand. Each one must be something they could do in a day, and each one must be tied to a specific fact from the dossier above.\n\nRules:\n- Use only numbers that appear in the dossier. Never estimate, extrapolate, or fill a gap with a guess.\n- Never describe an ad count as spend, budget or impressions. It is a count of ads in a public library.\n- If a section has no data, write one line saying so and move on. Do not pad.\n- No preamble, no sign-off, no generic marketing advice, and no mention of JSON, actors or this prompt.\n- Keep the whole fragment under 320 words."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        2870,
+        443
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "code-email",
+      "name": "Build the HTML email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3470,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Stitch the per-competitor fragments into one email. The LLM node returns\n// one item per competitor in the same order it received them, so the dossiers\n// are paired back up by index.\nconst briefs = $input.all().map((i) => i.json.text || i.json.output || '');\nconst dossiers = $('Build one dossier per competitor').all().map((i) => i.json);\nconst weekOf = (dossiers[0] && dossiers[0].weekOf) || $now.toFormat('yyyy-LL-dd');\n\nconst strip = (s) => String(s)\n  .replace(/```html?/gi, '')\n  .replace(/```/g, '')\n  .trim();\n\nconst sections = briefs.map((b, i) => {\n  const d = dossiers[i] || {};\n  return '<div style=\"margin:0 0 32px 0;padding:0 0 24px 0;border-bottom:1px solid #e5e7eb\">'\n    + '<div style=\"font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b7280\">'\n    + (d.competitor || 'Competitor ' + (i + 1)) + '</div>'\n    + strip(b) + '</div>';\n}).join('\\n');\n\nconst html = '<!doctype html><html><body style=\"margin:0;padding:24px;'\n  + 'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;'\n  + 'font-size:15px;line-height:1.55;color:#111827;background:#f9fafb\">'\n  + '<div style=\"max-width:680px;margin:0 auto;background:#ffffff;padding:28px 32px;'\n  + 'border:1px solid #e5e7eb;border-radius:10px\">'\n  + '<h1 style=\"margin:0 0 4px 0;font-size:21px\">What your competitors did this week</h1>'\n  + '<p style=\"margin:0 0 28px 0;color:#6b7280;font-size:13px\">Week of ' + weekOf\n  + ' &middot; ' + briefs.length + ' competitor' + (briefs.length === 1 ? '' : 's') + ' tracked</p>'\n  + sections\n  + '<p style=\"margin:24px 0 0 0;font-size:12px;color:#9ca3af\">Catalog, ad-presence and '\n  + 'follower data collected by Apify actors. Ad counts are platform estimates of ads in '\n  + 'the public ad libraries, not spend.</p>'\n  + '</div></body></html>';\n\nreturn [{ json: { html, weekOf, competitorCount: briefs.length } }];\n"
+      }
+    },
+    {
+      "id": "send-email",
+      "name": "Email the war room brief",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3750,
+        200
+      ],
+      "parameters": {
+        "sendTo": "",
+        "subject": "=What your competitors did this week - {{ $json.weekOf }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "log-briefs",
+      "name": "Log the briefs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3470,
+        440
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "",
+          "cachedResultName": "Competitor war room"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Briefs"
+        },
+        "options": {},
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $now.toFormat('yyyy-LL-dd') }}",
+            "competitor": "={{ $('Build one dossier per competitor').item.json.competitor }}",
+            "brief": "={{ ($json.text || $json.output || '').replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "competitor",
+              "displayName": "competitor",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brief",
+              "displayName": "brief",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "append-history",
+      "name": "Append this week's history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3190,
+        200
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "",
+          "cachedResultName": "Competitor war room"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "History"
+        },
+        "options": {},
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.weekOf }}",
+            "competitor": "={{ $json.competitor }}",
+            "tiktokFollowers": "={{ $json.historyRow.tiktokFollowers }}",
+            "xFollowers": "={{ $json.historyRow.xFollowers }}",
+            "adsPlatforms": "={{ $json.historyRow.adsPlatforms }}",
+            "shopifyChanges": "={{ $json.historyRow.shopifyChanges }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "competitor",
+              "displayName": "competitor",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tiktokFollowers",
+              "displayName": "tiktokFollowers",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "xFollowers",
+              "displayName": "xFollowers",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "adsPlatforms",
+              "displayName": "adsPlatforms",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "shopifyChanges",
+              "displayName": "shopifyChanges",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday morning": {
+      "main": [
+        [
+          {
+            "node": "Your competitors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your competitors": {
+      "main": [
+        [
+          {
+            "node": "Read last week's history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read last week's history": {
+      "main": [
+        [
+          {
+            "node": "Bundle last week's history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle last week's history": {
+      "main": [
+        [
+          {
+            "node": "Shopify: launches, price moves, stock-outs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Ads: started or stopped advertising",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "TikTok: follower counts",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "X: follower counts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: launches, price moves, stock-outs": {
+      "main": [
+        [
+          {
+            "node": "Bring the four checks together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ads: started or stopped advertising": {
+      "main": [
+        [
+          {
+            "node": "Bring the four checks together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "TikTok: follower counts": {
+      "main": [
+        [
+          {
+            "node": "Bring the four checks together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "X: follower counts": {
+      "main": [
+        [
+          {
+            "node": "Bring the four checks together",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Bring the four checks together": {
+      "main": [
+        [
+          {
+            "node": "Build one dossier per competitor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build one dossier per competitor": {
+      "main": [
+        [
+          {
+            "node": "Write the competitor brief",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Append this week's history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the competitor brief",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the competitor brief": {
+      "main": [
+        [
+          {
+            "node": "Build the HTML email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log the briefs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the HTML email": {
+      "main": [
+        [
+          {
+            "node": "Email the war room brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,269 @@
+{
+  "name": "Track a Vinted search and log price drops to Google Sheets",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -280
+      ],
+      "parameters": {
+        "content": "## Track a Vinted search in Google Sheets\nWatches a Vinted search on a schedule and logs new listings and price drops as rows in a Google Sheet — a running price-drop log you can filter, sort and chart.\n\nPowered by the [Vinted Scraper: New Listing & Price Drop Alerts](https://apify.com/accountable_eel/vinted-listing-lookup) Apify actor.",
+        "height": 410,
+        "width": 340
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        20
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on the \"Get Vinted price changes\" node (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`).\n2. Edit \"Set your search\" below with your own search + price range.\n3. Add your Google Sheets credential on \"Log to Sheets\" and point it at your sheet.\n4. Activate the workflow.",
+        "height": 300,
+        "width": 330
+      }
+    },
+    {
+      "id": "sticky-search",
+      "name": "Search note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        -280
+      ],
+      "parameters": {
+        "content": "## Change your search here\nEdit `searchUrl` (keywords or a pasted Vinted search link), `country` and `maxPrice`.",
+        "height": 420,
+        "width": 810
+      }
+    },
+    {
+      "id": "sticky-sheet",
+      "name": "Sheet note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        620,
+        -280
+      ],
+      "parameters": {
+        "content": "## Your sheet needs columns:\ntitle, price, change_type, url, found_at\n\nchange_type is \"new\" or \"price-drop\" (the actor doesn't expose the exact previous price, only the change flag). Add these as the header row before activating.",
+        "height": 420,
+        "width": 330
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -280,
+        180
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-search",
+      "name": "Set your search",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -60,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1b1c1d1-0001-4000-8000-000000000001",
+              "name": "searchUrl",
+              "type": "string",
+              "value": "carhartt jacket"
+            },
+            {
+              "id": "a1b1c1d1-0001-4000-8000-000000000002",
+              "name": "country",
+              "type": "string",
+              "value": "fr"
+            },
+            {
+              "id": "a1b1c1d1-0001-4000-8000-000000000003",
+              "name": "maxPrice",
+              "type": "number",
+              "value": 40
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-vinted",
+      "name": "Get Vinted price changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        180,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~vinted-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [\"{{$json.searchUrl}}\"],\n  \"countries\": [\"{{$json.country}}\"],\n  \"maxPrice\": {{$json.maxPrice}},\n  \"deltaMode\": true,\n  \"deltaName\": \"{{$json.searchUrl}} sheet watchlist\",\n  \"alertOnNew\": true,\n  \"alertOnPriceDrop\": true,\n  \"alertOnGone\": false,\n  \"onlyFound\": true,\n  \"maxListingsPerSearch\": 96\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "filter-rows",
+      "name": "Only real changes",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-listingid",
+              "leftValue": "={{$json.listingId}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sheets-append",
+      "name": "Log to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "title": "={{$json.title}}",
+            "price": "={{$json.price}}",
+            "change_type": "={{$json.changeType}}",
+            "url": "={{$json.url}}",
+            "found_at": "={{$now.toISO()}}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set your search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set your search": {
+      "main": [
+        [
+          {
+            "node": "Get Vinted price changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Vinted price changes": {
+      "main": [
+        [
+          {
+            "node": "Only real changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only real changes": {
+      "main": [
+        [
+          {
+            "node": "Log to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

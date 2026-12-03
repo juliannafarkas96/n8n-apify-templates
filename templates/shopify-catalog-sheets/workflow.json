@@ -1,0 +1,328 @@
+{
+  "name": "Track a competitor's Shopify store for new or changed products in Google Sheets",
+  "nodes": [
+    {
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -320
+      ],
+      "parameters": {
+        "content": "## Track a competitor's Shopify store\nChecks a Shopify store's live product catalog on a schedule, compares it against what was seen last time in your Google Sheet, and logs only what changed: new products, price changes and stock changes.\n\nPowered by the [Shopify Store Checker: Is It Shopify? Bulk Detect + Products](https://apify.com/accountable_eel/shopify-store-lookup) Apify actor.",
+        "height": 390,
+        "width": 360
+      }
+    },
+    {
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        -60
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on \"Get catalog\" (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`). Get a token at apify.com/account/integrations.\n2. Edit \"Set store to watch\" with the competitor's store domain.\n3. Connect your own Google Sheets account on both \"Read last known catalog\" and \"Log changes\".\n4. Create a sheet with header row: `handle, product, price, old_price, available, change_type, last_checked` and point both Sheets nodes at it.\n5. Activate the workflow.",
+        "height": 520,
+        "width": 810
+      }
+    },
+    {
+      "name": "Change the store here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -320
+      ],
+      "parameters": {
+        "content": "## Enter the competitor's store domain here\nEdit `storeDomain` with a bare domain or URL, e.g. `allbirds.com`.",
+        "height": 680,
+        "width": 590
+      }
+    },
+    {
+      "name": "Your sheet needs a handle column",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        280,
+        -320
+      ],
+      "parameters": {
+        "content": "The `handle` column is the product's stable Shopify URL slug — it's what matches a product across runs, so the diff and the upsert both key on it. Don't delete or rename that column.\n\nOn the very first run every product is new, so expect the whole catalog to log once; after that, only real changes appear.",
+        "height": 680,
+        "width": 330
+      }
+    },
+    {
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -680,
+        220
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Set store to watch",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -440,
+        220
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b2c3d4e5-0001-4000-8000-000000000001",
+              "name": "storeDomain",
+              "type": "string",
+              "value": "allbirds.com"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Get catalog",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -200,
+        140
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~shopify-store-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [\"{{ $json.storeDomain }}\"],\n  \"expandRows\": true,\n  \"onlyFound\": true,\n  \"columns\": [\"domain\", \"handle\", \"title\", \"price\", \"available\"]\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "name": "Read last known catalog",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -200,
+        320
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Catalog"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Diff against last run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const previous = new Map();\nfor (const row of $('Read last known catalog').all()) {\n  if (row.json.handle) previous.set(String(row.json.handle), row.json);\n}\n\nconst changes = [];\nfor (const item of $('Get catalog').all()) {\n  const handle = item.json.handle;\n  if (!handle) continue;\n\n  const newPrice = item.json.price;\n  const newAvailable = item.json.available;\n  const prev = previous.get(String(handle));\n\n  let changeType = null;\n  let oldPrice = null;\n\n  if (!prev) {\n    changeType = 'new';\n  } else {\n    oldPrice = prev.price;\n    const priceChanged = String(prev.price) !== String(newPrice);\n    const availabilityChanged = String(prev.available) !== String(newAvailable);\n    if (priceChanged) changeType = 'price-change';\n    else if (availabilityChanged) changeType = 'availability-change';\n  }\n\n  if (changeType) {\n    changes.push({\n      json: {\n        handle,\n        product: item.json.title,\n        price: newPrice,\n        old_price: oldPrice,\n        available: newAvailable,\n        change_type: changeType,\n        last_checked: new Date().toISOString()\n      }\n    });\n  }\n}\n\nreturn changes;"
+      }
+    },
+    {
+      "name": "Log changes",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        320,
+        220
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Catalog"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "handle": "={{ $json.handle }}",
+            "product": "={{ $json.product }}",
+            "price": "={{ $json.price }}",
+            "old_price": "={{ $json.old_price }}",
+            "available": "={{ $json.available }}",
+            "change_type": "={{ $json.change_type }}",
+            "last_checked": "={{ $json.last_checked }}"
+          },
+          "matchingColumns": [
+            "handle"
+          ],
+          "schema": [
+            {
+              "id": "handle",
+              "displayName": "handle",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "product",
+              "displayName": "product",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price",
+              "displayName": "price",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "old_price",
+              "displayName": "old_price",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "available",
+              "displayName": "available",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "change_type",
+              "displayName": "change_type",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_checked",
+              "displayName": "last_checked",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set store to watch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set store to watch": {
+      "main": [
+        [
+          {
+            "node": "Get catalog",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read last known catalog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get catalog": {
+      "main": [
+        [
+          {
+            "node": "Diff against last run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read last known catalog": {
+      "main": [
+        [
+          {
+            "node": "Diff against last run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Diff against last run": {
+      "main": [
+        [
+          {
+            "node": "Log changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

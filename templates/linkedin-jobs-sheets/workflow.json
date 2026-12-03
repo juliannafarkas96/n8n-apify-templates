@@ -1,0 +1,350 @@
+{
+  "name": "Track new LinkedIn job postings by keyword to Google Sheets (no login needed)",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        -320
+      ],
+      "parameters": {
+        "content": "## Track new LinkedIn job postings\nSearches LinkedIn Jobs by keyword + location on a schedule, compares results against a Google Sheet of jobs already seen, and appends only the NEW postings.\n\nPowered by [LinkedIn Jobs Search Scraper: No Login, Only New Postings](https://apify.com/accountable_eel/linkedin-jobs-search-lookup) on Apify.",
+        "height": 370,
+        "width": 360
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        -60
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on \"Search LinkedIn jobs\" (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`). Get a token at apify.com/account/integrations.\n2. Connect your own Google Sheets account on both Sheets nodes.\n3. Create a sheet with a header row: `jobId, title, company, location, url, postedDate`.\n4. Point \"Read seen job ids\" and \"Append new jobs\" at that sheet.\n5. Edit \"Set your search\" with your own keywords and location.\n6. Activate the workflow.",
+        "height": 420,
+        "width": 570
+      }
+    },
+    {
+      "id": "sticky-no-login",
+      "name": "No LinkedIn account needed",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -320
+      ],
+      "parameters": {
+        "content": "No LinkedIn account needed — this uses LinkedIn's public guest job search, the same one linkedin.com/jobs shows logged out. Nothing to sign in, nothing that can get your account flagged.",
+        "height": 310,
+        "width": 300,
+        "color": 4
+      }
+    },
+    {
+      "id": "sticky-filters",
+      "name": "Filter limits",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -140
+      ],
+      "parameters": {
+        "content": "LinkedIn's guest endpoint pages results 10 at a time and ignores most of LinkedIn's own search filters (seniority, remote, date-posted dropdowns, etc.) when called this way. Keyword + location are the two filters that reliably work — don't expect full LinkedIn filter support.",
+        "height": 600,
+        "width": 850,
+        "color": 7
+      }
+    },
+    {
+      "id": "sticky-sheet",
+      "name": "Your sheet needs a jobId column",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -320
+      ],
+      "parameters": {
+        "content": "The `jobId` column is what makes dedupe work — it's LinkedIn's own posting ID, so it never collides across searches. Don't delete or rename that column.",
+        "height": 310,
+        "width": 280,
+        "color": 5
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -680,
+        220
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-search",
+      "name": "Set your search",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -440,
+        220
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1b2c3d4-0001-4000-8000-000000000001",
+              "name": "keywords",
+              "type": "string",
+              "value": "marketing manager"
+            },
+            {
+              "id": "a1b2c3d4-0001-4000-8000-000000000002",
+              "name": "location",
+              "type": "string",
+              "value": "United States"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-linkedin-jobs",
+      "name": "Search LinkedIn jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -200,
+        140
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~linkedin-jobs-search-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [\"{{ $json.keywords }} @ {{ $json.location }}\"],\n  \"postedWithin\": \"day\",\n  \"maxJobsPerQuery\": 25,\n  \"expandRows\": true,\n  \"skipDuplicateJobs\": true,\n  \"onlyFound\": true,\n  \"columns\": [\"jobId\", \"title\", \"company\", \"location\", \"jobUrl\", \"postedAt\", \"postedAgo\"]\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "read-seen-ids",
+      "name": "Read seen job ids",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -200,
+        320
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dedupe-against-sheet",
+      "name": "Dedupe against sheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const seen = new Set(\n  $('Read seen job ids').all().map(item => String(item.json.jobId))\n);\nconst fresh = $('Search LinkedIn jobs').all().filter(\n  item => !seen.has(String(item.json.jobId))\n);\nreturn fresh;"
+      }
+    },
+    {
+      "id": "append-new-jobs",
+      "name": "Append new jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        320,
+        220
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "jobId": "={{ $json.jobId }}",
+            "title": "={{ $json.title }}",
+            "company": "={{ $json.company }}",
+            "location": "={{ $json.location }}",
+            "url": "={{ $json.jobUrl }}",
+            "postedDate": "={{ $json.postedAt }}"
+          },
+          "schema": [
+            {
+              "id": "jobId",
+              "displayName": "jobId",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "postedDate",
+              "displayName": "postedDate",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set your search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set your search": {
+      "main": [
+        [
+          {
+            "node": "Search LinkedIn jobs",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read seen job ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search LinkedIn jobs": {
+      "main": [
+        [
+          {
+            "node": "Dedupe against sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read seen job ids": {
+      "main": [
+        [
+          {
+            "node": "Dedupe against sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe against sheet": {
+      "main": [
+        [
+          {
+            "node": "Append new jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,287 @@
+{
+  "name": "Track a roster of TikTok creators' follower counts in Airtable",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -280
+      ],
+      "parameters": {
+        "content": "## Track TikTok creator stats in Airtable\nReads a roster of TikTok handles from an Airtable table on a schedule, looks up each creator's current follower count, likes and video count, and writes the fresh numbers back onto the matching row — a living creator-tracking sheet, no copy-paste.\n\nPowered by the [TikTok Profile Scraper: Followers Count, Bio & Stats](https://apify.com/accountable_eel/tiktok-profile-lookup) Apify actor.",
+        "height": 430,
+        "width": 340
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        40
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on the \"Get TikTok stats\" node (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`).\n2. Add your Airtable credential on \"Read creator roster\" and \"Update Airtable\", and point both at your base and table.\n3. Activate the workflow.",
+        "height": 300,
+        "width": 330
+      }
+    },
+    {
+      "id": "sticky-airtable",
+      "name": "Airtable note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        -280
+      ],
+      "parameters": {
+        "content": "## Your Airtable base needs a `handle` column\nOne TikTok handle per row (with or without the @). This workflow adds/updates `followerCount`, `likeCount`, `videoCount` and `lastChecked` columns on each matching row — add those columns yourself first (any type works, the update will fill them in).",
+        "height": 420,
+        "width": 1210
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -280,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "airtable-read",
+      "name": "Read creator roster",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -60,
+        0
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "aggregate-handles",
+      "name": "Collect handles into one list",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        160,
+        0
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemFields"
+      }
+    },
+    {
+      "id": "http-tiktok",
+      "name": "Get TikTok stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        380,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tiktok-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $json.data.map(r => r.handle), onlyFound: true, columns: [\"handle\",\"followerCount\",\"heartCount\",\"videoCount\"] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "set-update-fields",
+      "name": "Map stats to Airtable fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b2c2d2e2-0002-4000-8000-000000000001",
+              "name": "handle",
+              "type": "string",
+              "value": "={{$json.handle}}"
+            },
+            {
+              "id": "b2c2d2e2-0002-4000-8000-000000000002",
+              "name": "followerCount",
+              "type": "number",
+              "value": "={{$json.followerCount}}"
+            },
+            {
+              "id": "b2c2d2e2-0002-4000-8000-000000000003",
+              "name": "likeCount",
+              "type": "number",
+              "value": "={{$json.heartCount}}"
+            },
+            {
+              "id": "b2c2d2e2-0002-4000-8000-000000000004",
+              "name": "videoCount",
+              "type": "number",
+              "value": "={{$json.videoCount}}"
+            },
+            {
+              "id": "b2c2d2e2-0002-4000-8000-000000000005",
+              "name": "lastChecked",
+              "type": "string",
+              "value": "={{$now.toISO()}}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "airtable-update",
+      "name": "Update Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        820,
+        0
+      ],
+      "parameters": {
+        "operation": "update",
+        "base": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "handle"
+          ],
+          "value": {
+            "handle": "={{$json.handle}}",
+            "followerCount": "={{$json.followerCount}}",
+            "likeCount": "={{$json.likeCount}}",
+            "videoCount": "={{$json.videoCount}}",
+            "lastChecked": "={{$json.lastChecked}}"
+          },
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read creator roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read creator roster": {
+      "main": [
+        [
+          {
+            "node": "Collect handles into one list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect handles into one list": {
+      "main": [
+        [
+          {
+            "node": "Get TikTok stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get TikTok stats": {
+      "main": [
+        [
+          {
+            "node": "Map stats to Airtable fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map stats to Airtable fields": {
+      "main": [
+        [
+          {
+            "node": "Update Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

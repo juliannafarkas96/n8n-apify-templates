@@ -1,0 +1,856 @@
+{
+  "name": "AI job-search assistant: daily LinkedIn + ATS matches scored against your CV",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Find jobs that fit you, scored by AI, in one daily email\n\nFor job seekers who know their titles, locations and dream companies but not the time to re-check career pages every day.\n\n### How it works\n1. You set your CV text, target titles, locations, remote preference, salary floor and dream companies once, in \"Your profile & job targets\".\n2. Daily, LinkedIn's public guest search and your dream companies' career boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Personio) are read in delta mode, so you only see postings you haven't seen.\n3. Results are normalised and filtered against your location, remote and salary preferences.\n4. New jobs are scored 0-100 against your CV by an AI step, with matching and missing skills.\n5. Every new job is logged to a Google Sheet tracker. Jobs scoring 70+ go into one daily email, best first. Failed searches become rows in an `Errors` tab.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on \"Search LinkedIn jobs\" and \"Search dream companies (ATS)\".\n2. Fill in \"Your profile & job targets\".\n3. Make a Google Sheet with tabs `Jobs` (columns in the template description) and `Errors` (message, checkedAt), and select it on every Sheets node.\n4. Add your OpenAI key to enable scoring. Without it every job scores 0 and nothing reaches the digest.\n5. Connect Gmail on \"Send daily digest\" and set `digestEmail`.\n\n### Customization\nChange the 70-point threshold in \"Keep strong matches only\". No LinkedIn login is needed, and a quiet day costs only the start fees.\n\nMade by the actors' author.",
+        "height": 730,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Search LinkedIn and your dream companies\nBuilds one LinkedIn search per title and location, plus a company list for the ATS actor. Both run once in delta mode, so only unseen postings come back.",
+        "height": 630,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Normalise, match, catch errors\nFlattens both sources into one job format and checks location, remote and salary. A failed actor call becomes an `Errors` row instead of breaking the run.",
+        "height": 630,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Only genuinely new jobs\nDrops anything already in your `Jobs` tracker (by job ID), so a job marked `applied` or `rejected` is never re-scored.",
+        "height": 390,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3060,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - AI score, then route\nScores each new job against your CV and logs it with its score. Only jobs scoring 70+ continue to the digest.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3660,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - One digest, best first\nOne email with each job's score and the AI's one-line reason. Nothing is sent on a day with no strong match.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4260,
+        0
+      ],
+      "name": "Section 5"
+    },
+    {
+      "id": "sched-daily",
+      "name": "Daily run",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-profile",
+      "name": "Your profile & job targets",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "p-0001",
+              "name": "cvText",
+              "type": "string",
+              "value": "Senior backend engineer, 7 years. Node.js, TypeScript, PostgreSQL, AWS, distributed systems, led a team of 4. Previously at a fintech scale-up, built payments infrastructure handling 2M tx/day."
+            },
+            {
+              "id": "p-0002",
+              "name": "targetTitles",
+              "type": "string",
+              "value": "senior backend engineer\nplatform engineer\nstaff software engineer"
+            },
+            {
+              "id": "p-0003",
+              "name": "targetLocations",
+              "type": "string",
+              "value": "Berlin, Germany\nRemote"
+            },
+            {
+              "id": "p-0004",
+              "name": "remoteOnly",
+              "type": "boolean",
+              "value": false
+            },
+            {
+              "id": "p-0005",
+              "name": "salaryFloor",
+              "type": "number",
+              "value": 0
+            },
+            {
+              "id": "p-0006",
+              "name": "dreamCompanies",
+              "type": "string",
+              "value": "stripe\nnotion\nfigma"
+            },
+            {
+              "id": "p-0007",
+              "name": "deltaName",
+              "type": "string",
+              "value": "ai-job-search-assistant"
+            },
+            {
+              "id": "p-0008",
+              "name": "digestEmail",
+              "type": "string",
+              "value": "you@example.com"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-build-li",
+      "name": "Build LinkedIn search input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const p = $json;\nconst titles = (p.targetTitles || '').split('\\n').map(s => s.trim()).filter(Boolean);\nconst locations = (p.targetLocations || '').split('\\n').map(s => s.trim()).filter(Boolean);\n\nconst searches = [];\nif (titles.length && locations.length) {\n  for (const t of titles) for (const l of locations) searches.push(`${t} @ ${l}`);\n} else if (titles.length) {\n  for (const t of titles) searches.push(t);\n} else {\n  searches.push('software engineer');\n}\n\nreturn [{\n  json: {\n    ...p,\n    apifyInput: {\n      searches,\n      deltaMode: true,\n      deltaName: `${p.deltaName || 'job-search-assistant'}-linkedin`,\n      maxJobsPerQuery: 20,\n      postedWithin: 'week',\n      remoteOnly: !!p.remoteOnly,\n      expandRows: true\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "http-li",
+      "name": "Search LinkedIn jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1690,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~linkedin-jobs-search-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.apifyInput) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "code-build-ats",
+      "name": "Build ATS search input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const p = $json;\nconst companySlugs = (p.dreamCompanies || '').split('\\n').map(s => s.trim()).filter(Boolean);\n\nreturn [{\n  json: {\n    ...p,\n    apifyInput: {\n      companySlugs: companySlugs.length ? companySlugs : ['stripe'],\n      mode: 'jobs',\n      deltaMode: true,\n      deltaName: `${p.deltaName || 'job-search-assistant'}-ats`,\n      onlyFound: true,\n      maxResults: 30\n    }\n  }\n}];"
+      }
+    },
+    {
+      "id": "http-ats",
+      "name": "Search dream companies (ATS)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1690,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ats-jobs-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.apifyInput) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "merge-sources",
+      "name": "Combine both sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1990,
+        200
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "code-normalize",
+      "name": "Normalize & match your targets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2270,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const profile = $('Your profile & job targets').first().json;\nconst locations = (profile.targetLocations || '').split('\\n').map(s => s.trim().toLowerCase()).filter(Boolean);\nconst remoteOnly = !!profile.remoteOnly;\nconst salaryFloor = Number(profile.salaryFloor) || 0;\n\nfunction matchesTargets(job) {\n  if (remoteOnly && !job.remote) return false;\n  if (locations.length && !job.remote) {\n    const loc = (job.location || '').toLowerCase();\n    if (!locations.some(l => loc.includes(l))) return false;\n  }\n  if (salaryFloor && job.salaryNumber) {\n    if (job.salaryNumber < salaryFloor) return false;\n  }\n  return true;\n}\n\nconst platforms = ['greenhouse', 'lever', 'ashby', 'workable', 'smartrecruiters', 'personio'];\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json;\n\n  if (row.error) {\n    out.push({ json: { type: 'error', message: typeof row.error === 'string' ? row.error : JSON.stringify(row.error) } });\n    continue;\n  }\n\n  if (row.jobId !== undefined && row.jobUrl !== undefined) {\n    const salaryMatch = (row.salaryText || '').match(/[\\d,]{3,}/);\n    const job = {\n      type: 'job', source: 'linkedin', jobId: `linkedin:${row.jobId}`,\n      title: row.title || '', company: row.company || '', location: row.location || '',\n      remote: !!row.remote, url: row.jobUrl, postedAt: row.postedAt || row.postedAgo || '',\n      salaryNumber: salaryMatch ? Number(salaryMatch[0].replace(/,/g, '')) : null,\n      description: row.description || ''\n    };\n    job.keep = matchesTargets(job);\n    out.push({ json: job });\n    continue;\n  }\n\n  for (const p of platforms) {\n    const rec = row[p];\n    if (rec && Array.isArray(rec.jobs)) {\n      for (const j of rec.jobs) {\n        const job = {\n          type: 'job', source: p, jobId: `${p}:${j.id}`,\n          title: j.title || '', company: row.query || '', location: j.location || '',\n          remote: (j.remote !== null && j.remote !== undefined) ? !!j.remote : /remote/i.test(`${j.location || ''} ${j.title || ''}`), url: j.applyUrl || '',\n          postedAt: j.firstSeenAt || '', salaryNumber: null, description: j.department || ''\n        };\n        job.keep = matchesTargets(job);\n        out.push({ json: job });\n      }\n    }\n  }\n}\n\nif (!out.length) out.push({ json: { type: 'empty' } });\nreturn out;"
+      }
+    },
+    {
+      "id": "if-error",
+      "name": "Found a scrape error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2550,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-err",
+              "leftValue": "={{$json.type}}",
+              "rightValue": "error",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sheets-log-error",
+      "name": "Log scrape error",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2830,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Errors"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "message": "={{$json.message}}",
+            "checkedAt": "={{$now.toISO()}}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "filter-match",
+      "name": "Keep only matching roles",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2830,
+        440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-isjob",
+              "leftValue": "={{$json.type}}",
+              "rightValue": "job",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-keep",
+              "leftValue": "={{$json.keep}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sheets-read-tracker",
+      "name": "Read your Jobs tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3130,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "code-dedupe",
+      "name": "Dedupe & carry forward status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3410,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const tracker = $('Read your Jobs tracker').all().map(i => i.json);\nconst seenIds = new Set(tracker.map(r => r.jobId));\n\nconst out = [];\nconst batchSeen = new Set();\nfor (const item of $input.all()) {\n  const job = item.json;\n  if (!job.jobId || seenIds.has(job.jobId) || batchSeen.has(job.jobId)) continue;\n  batchSeen.add(job.jobId);\n  out.push({ json: job });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3730,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "chain-score",
+      "name": "Score fit against your CV",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        3730,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Candidate CV:\n{{ $('Your profile & job targets').first().json.cvText }}\n\nJob title: {{ $json.title }}\nCompany: {{ $json.company }}\nLocation: {{ $json.location }}\nRemote: {{ $json.remote }}\nDescription/snippet: {{ $json.description || '(no description returned)' }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You are scoring how well a candidate's CV fits one specific job posting. Read the CV and the job details, then reply with exactly one JSON object and nothing else - no prose, no markdown fence:\n{\"score\": 0, \"matchingSkills\": [], \"missingSkills\": [], \"whyFit\": \"\"}\n\nscore: 0-100, how strong a fit the candidate is for this specific role, based only on what's in the CV and the job text given.\nmatchingSkills: skills or experience from the CV that match what this job is asking for.\nmissingSkills: things the job asks for that the CV doesn't show.\nwhyFit: one short sentence in plain language explaining why they fit (or don't)."
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sheets-append-tracker",
+      "name": "Add to Jobs tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4010,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "jobId": "={{$json.jobId}}",
+            "source": "={{$json.source}}",
+            "title": "={{$json.title}}",
+            "company": "={{$json.company}}",
+            "location": "={{$json.location}}",
+            "url": "={{$json.url}}",
+            "postedAt": "={{$json.postedAt}}",
+            "score": "={{ (() => { try { return JSON.parse($json.text).score } catch (e) { return 0 } })() }}",
+            "matchingSkills": "={{ (() => { try { return (JSON.parse($json.text).matchingSkills || []).join(', ') } catch (e) { return '' } })() }}",
+            "missingSkills": "={{ (() => { try { return (JSON.parse($json.text).missingSkills || []).join(', ') } catch (e) { return '' } })() }}",
+            "whyFit": "={{ (() => { try { return JSON.parse($json.text).whyFit } catch (e) { return '' } })() }}",
+            "status": "new",
+            "addedAt": "={{$now.toISO()}}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "filter-strong",
+      "name": "Keep strong matches only",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        4010,
+        440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-strong",
+              "leftValue": "={{ (() => { try { return JSON.parse($json.text).score } catch (e) { return 0 } })() }}",
+              "rightValue": 70,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-digest",
+      "name": "Build daily digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4330,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all().map(i => i.json);\n\nfunction parseAI(text) {\n  try { return JSON.parse(text); } catch (e) { return { score: 0, whyFit: '' }; }\n}\n\nconst rows = items.map(i => {\n  const ai = parseAI(i.text);\n  return { title: i.title, company: i.company, location: i.location, url: i.url, score: ai.score || 0, whyFit: ai.whyFit || '' };\n}).sort((a, b) => b.score - a.score);\n\nconst digestEmail = $('Your profile & job targets').first().json.digestEmail;\n\nconst html = rows.map(r =>\n  `<li><a href=\"${r.url}\">${r.title}</a> at <b>${r.company}</b> (${r.location}) - score ${r.score}/100<br><i>${r.whyFit}</i></li>`\n).join('') || '<p>No jobs scored 70+ today.</p>';\n\nreturn [{\n  json: {\n    hasJobs: rows.length > 0,\n    totalJobs: rows.length,\n    to: digestEmail,\n    subject: `Job matches today: ${rows.length} role${rows.length === 1 ? '' : 's'} scoring 70+`,\n    html: `<ul>${html}</ul>`\n  }\n}];"
+      }
+    },
+    {
+      "id": "if-hasjobs",
+      "name": "Any strong matches today?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4610,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-hasjobs",
+              "leftValue": "={{$json.hasJobs}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "gmail-send",
+      "name": "Send daily digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4890,
+        200
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{$json.to}}",
+        "subject": "={{$json.subject}}",
+        "emailType": "html",
+        "message": "={{$json.html}}",
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily run": {
+      "main": [
+        [
+          {
+            "node": "Your profile & job targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your profile & job targets": {
+      "main": [
+        [
+          {
+            "node": "Build LinkedIn search input",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build ATS search input",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read your Jobs tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build LinkedIn search input": {
+      "main": [
+        [
+          {
+            "node": "Search LinkedIn jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search LinkedIn jobs": {
+      "main": [
+        [
+          {
+            "node": "Combine both sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build ATS search input": {
+      "main": [
+        [
+          {
+            "node": "Search dream companies (ATS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search dream companies (ATS)": {
+      "main": [
+        [
+          {
+            "node": "Combine both sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine both sources": {
+      "main": [
+        [
+          {
+            "node": "Normalize & match your targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & match your targets": {
+      "main": [
+        [
+          {
+            "node": "Found a scrape error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found a scrape error?": {
+      "main": [
+        [
+          {
+            "node": "Log scrape error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Keep only matching roles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only matching roles": {
+      "main": [
+        [
+          {
+            "node": "Dedupe & carry forward status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe & carry forward status": {
+      "main": [
+        [
+          {
+            "node": "Score fit against your CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Score fit against your CV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score fit against your CV": {
+      "main": [
+        [
+          {
+            "node": "Add to Jobs tracker",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Keep strong matches only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep strong matches only": {
+      "main": [
+        [
+          {
+            "node": "Build daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build daily digest": {
+      "main": [
+        [
+          {
+            "node": "Any strong matches today?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any strong matches today?": {
+      "main": [
+        [
+          {
+            "node": "Send daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

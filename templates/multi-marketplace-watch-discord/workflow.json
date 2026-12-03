@@ -1,0 +1,498 @@
+{
+  "name": "Get one alert that covers Vinted, Grailed and Poshmark for the same search",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## One alert feed for three resale marketplaces\n\nFor resellers and bargain-hunters who want Vinted, Grailed and Poshmark in one Discord channel.\n\n### How it works\n1. You set a search once: `keywords`, `brand` and `maxPrice`.\n2. On every schedule tick (hourly by default), three Apify actors search Vinted, Grailed and Poshmark in delta mode, so repeat listings never spam the channel.\n3. Each result is tagged with its marketplace and merged into one list.\n4. Only genuinely new or price-dropped listings are posted to Discord as one combined feed.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on all three marketplace nodes.\n2. Edit `keywords`, `brand` and `maxPrice` in \"Set your search\".\n3. Create a Discord webhook on your channel (Channel settings, Integrations, Webhooks) and add it to \"Send to Discord\".\n4. Activate.\n\n### Customization\n`maxPrice` is in each site's own currency (Vinted FR = EUR, Grailed and Poshmark US = USD) and is not converted. Each actor has its own input schema, so add any extra filter to that node's JSON body.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Your search\nOne search for all three marketplaces. Keywords, brand and max price are mapped onto each actor's own input.",
+        "height": 390,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Three marketplaces, tagged\nVinted, Grailed and Poshmark in delta mode. Each result is tagged with the marketplace it came from.",
+        "height": 870,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1380,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - One Discord feed\nMerges the three lists, keeps only new or cheaper listings and posts them to one channel, each naming its marketplace.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-search",
+      "name": "Set your search",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a0000000-0000-4000-8000-000000000001",
+              "name": "keywords",
+              "type": "string",
+              "value": "carhartt jacket"
+            },
+            {
+              "id": "a0000000-0000-4000-8000-000000000002",
+              "name": "brand",
+              "type": "string",
+              "value": "Carhartt"
+            },
+            {
+              "id": "a0000000-0000-4000-8000-000000000003",
+              "name": "maxPrice",
+              "type": "number",
+              "value": 150
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-vinted",
+      "name": "Search Vinted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~vinted-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [\"{{ $json.keywords }}\"],\n  \"countries\": [\"fr\"],\n  \"brands\": {{ JSON.stringify($json.brand ? [$json.brand] : []) }},\n  \"maxPrice\": {{ $json.maxPrice }},\n  \"sort\": \"newest\",\n  \"deltaMode\": true,\n  \"deltaName\": \"multi-marketplace {{ $json.keywords }}\",\n  \"alertOnNew\": true,\n  \"alertOnPriceDrop\": true,\n  \"alertOnGone\": false,\n  \"onlyFound\": true,\n  \"maxListingsPerSearch\": 48,\n  \"maxResults\": 25\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-grailed",
+      "name": "Search Grailed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~grailed-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [\"{{ $json.keywords }}\"],\n  \"designers\": {{ JSON.stringify($json.brand ? [$json.brand] : []) }},\n  \"maxPrice\": {{ $json.maxPrice }},\n  \"sortBy\": \"newest\",\n  \"listingType\": \"active\",\n  \"deltaMode\": true,\n  \"deltaName\": \"multi-marketplace {{ $json.keywords }}\",\n  \"alertOnNew\": true,\n  \"alertOnPriceDrop\": true,\n  \"onlyFound\": true,\n  \"maxListingsPerSearch\": 50,\n  \"maxResults\": 25\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-poshmark",
+      "name": "Search Poshmark",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~poshmark-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": {{ JSON.stringify($json.brand ? [$json.brand + ': ' + $json.keywords] : [$json.keywords]) }},\n  \"countries\": [\"us\"],\n  \"maxPrice\": {{ $json.maxPrice }},\n  \"sort\": \"newest\",\n  \"listingType\": \"available\",\n  \"deltaMode\": true,\n  \"deltaName\": \"multi-marketplace {{ $json.keywords }}\",\n  \"alertOnNew\": true,\n  \"alertOnPriceDrop\": true,\n  \"onlyFound\": true,\n  \"includeDescription\": false,\n  \"maxListingsPerSearch\": 48,\n  \"maxResults\": 25\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "tag-vinted",
+      "name": "Tag as Vinted",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1730,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b0000000-0000-4000-8000-000000000001",
+              "name": "source",
+              "type": "string",
+              "value": "vinted"
+            },
+            {
+              "id": "b0000000-0000-4000-8000-000000000002",
+              "name": "brandName",
+              "type": "string",
+              "value": "={{ $json.brand || '' }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "tag-grailed",
+      "name": "Tag as Grailed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1730,
+        440
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b0000000-0000-4000-8000-000000000003",
+              "name": "source",
+              "type": "string",
+              "value": "grailed"
+            },
+            {
+              "id": "b0000000-0000-4000-8000-000000000004",
+              "name": "brandName",
+              "type": "string",
+              "value": "={{ $json.designers || '' }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "tag-poshmark",
+      "name": "Tag as Poshmark",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1730,
+        680
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b0000000-0000-4000-8000-000000000005",
+              "name": "source",
+              "type": "string",
+              "value": "poshmark"
+            },
+            {
+              "id": "b0000000-0000-4000-8000-000000000006",
+              "name": "brandName",
+              "type": "string",
+              "value": "={{ $json.brand || '' }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "merge-all",
+      "name": "Combine all three",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2050,
+        200
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      }
+    },
+    {
+      "id": "filter-new-cheap",
+      "name": "Only new/cheap ones",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2330,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-listing",
+              "leftValue": "={{ $json.url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-changed",
+              "leftValue": "={{ $json.changeType }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-price",
+              "leftValue": "={{ $json.price }}",
+              "rightValue": "={{ $('Set your search').first().json.maxPrice }}",
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "discord-send",
+      "name": "Send to Discord",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        2610,
+        200
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": "",
+        "channelId": "",
+        "content": "=🔔 **{{ $json.title }}**  ·  on **{{ $json.source }}**\n💰 {{ $json.price }} {{ $json.currency }}{{ $json.priceDropPct ? ' (↓ ' + $json.priceDropPct + '% drop)' : '' }}\n🏷 {{ $json.brandName }} · size {{ $json.size }} · {{ $json.condition }}\n🔗 {{ $json.url }}"
+      },
+      "credentials": {
+        "discordWebhookApi": {
+          "name": "Discord webhook"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set your search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set your search": {
+      "main": [
+        [
+          {
+            "node": "Search Vinted",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Search Grailed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Search Poshmark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Vinted": {
+      "main": [
+        [
+          {
+            "node": "Tag as Vinted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Grailed": {
+      "main": [
+        [
+          {
+            "node": "Tag as Grailed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Poshmark": {
+      "main": [
+        [
+          {
+            "node": "Tag as Poshmark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag as Vinted": {
+      "main": [
+        [
+          {
+            "node": "Combine all three",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag as Grailed": {
+      "main": [
+        [
+          {
+            "node": "Combine all three",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Tag as Poshmark": {
+      "main": [
+        [
+          {
+            "node": "Combine all three",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Combine all three": {
+      "main": [
+        [
+          {
+            "node": "Only new/cheap ones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new/cheap ones": {
+      "main": [
+        [
+          {
+            "node": "Send to Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

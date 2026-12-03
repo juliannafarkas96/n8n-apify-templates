@@ -1,0 +1,988 @@
+{
+  "name": "Reseller arbitrage finder: buy on Vinted, sell on Grailed / Poshmark / 1stDibs",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Find clothing flips: buy on Vinted, sell on Grailed, Poshmark or 1stDibs\n\nFor resellers who want an alert only when the profit clears their threshold.\n\n### How it works\n1. Every 30 minutes, reads your targets (brand, keywords, max buy price) from Google Sheets.\n2. Finds genuinely new or price-dropped Vinted listings (watchlist mode, so no repeats).\n3. Looks up sold comps on Grailed and Poshmark, plus asking prices on 1stDibs for furniture rows.\n4. A Code node takes the median comp and the profit after fees and shipping. An optional AI step judges \"same item?\" only for messy titles.\n5. Telegram alerts you with photo, buy link, comps and profit. Every candidate is logged.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on the four marketplace nodes.\n2. Make a Google Sheet with tabs `Targets` (brand, keywords, maxBuyPrice, type = fashion or furniture) and an empty `Deals`. Select it on \"Read target items\" and \"Log every deal\".\n3. Create a Telegram bot with @BotFather, add its credential to \"Alert on Telegram\" and replace `YOUR_CHAT_ID`.\n4. Set your fees, shipping and thresholds in \"Fees & thresholds\".\n5. Optional: add an OpenAI key. With `maxAiChecksPerRun` at 0 the AI never runs.\n\n### Customization\n`maxNewPerTarget` and `maxComps` cap cost. A run with new listings costs about $0.07 per target; quiet runs cost $0.00005. The first run per target is silent.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Targets and fees\nThe schedule loads your fees and thresholds, then reads your `Targets` tab. One row is one item you are hunting.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - New on Vinted\nOne call per target in watchlist mode. Error rows are dropped, and the target's brand and keywords are carried forward for the comp lookups.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - What has it sold for?\nGrailed and Poshmark sold comps always; 1stDibs asking prices only for `furniture` rows. \"Skip 1stDibs\" does nothing, so the merge always resolves.",
+        "height": 1110,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2500,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Profit, AI tie-break, alert\nMedian comp and best net after fees and shipping. The AI only answers \"same item?\" for unclear titles. Everything is logged; only profitable deals reach Telegram.",
+        "height": 630,
+        "width": 1660,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-fees",
+      "name": "Fees & thresholds",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f0000000-0000-4000-8000-000000000001",
+              "name": "vintedCountries",
+              "type": "array",
+              "value": "={{ ['fr'] }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000002",
+              "name": "maxNewPerTarget",
+              "type": "number",
+              "value": "10"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000003",
+              "name": "maxComps",
+              "type": "number",
+              "value": "20"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000004",
+              "name": "minComps",
+              "type": "number",
+              "value": "3"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000005",
+              "name": "maxAiChecksPerRun",
+              "type": "number",
+              "value": "5"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000006",
+              "name": "usdToEur",
+              "type": "number",
+              "value": "0.88"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000007",
+              "name": "vintedBuyerFeePct",
+              "type": "number",
+              "value": "5"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000008",
+              "name": "vintedBuyerFeeFixedEur",
+              "type": "number",
+              "value": "0.7"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000009",
+              "name": "grailedFeePct",
+              "type": "number",
+              "value": "9"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000010",
+              "name": "poshmarkFeePct",
+              "type": "number",
+              "value": "20"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000011",
+              "name": "dibsFeePct",
+              "type": "number",
+              "value": "15"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000012",
+              "name": "shipCostGrailedEur",
+              "type": "number",
+              "value": "15"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000013",
+              "name": "shipCostPoshmarkEur",
+              "type": "number",
+              "value": "12"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000014",
+              "name": "shipCostDibsEur",
+              "type": "number",
+              "value": "60"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000015",
+              "name": "minProfitEur",
+              "type": "number",
+              "value": "40"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000016",
+              "name": "minMarginPct",
+              "type": "number",
+              "value": "35"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "read-targets",
+      "name": "Read target items",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Targets"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "http-vinted",
+      "name": "Find new Vinted listings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~vinted-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [{{ JSON.stringify($json.keywords) }}],\n  \"countries\": {{ JSON.stringify($('Fees & thresholds').first().json.vintedCountries) }},\n  \"brands\": {{ JSON.stringify($json.brand ? [$json.brand] : []) }},\n  \"maxPrice\": {{ Math.round(Number($json.maxBuyPrice)) || 9999 }},\n  \"sort\": \"newest\",\n  \"deltaMode\": true,\n  \"deltaName\": {{ JSON.stringify('arbitrage ' + ($json.brand || '') + ' ' + ($json.keywords || '')) }},\n  \"alertOnNew\": true,\n  \"alertOnPriceDrop\": true,\n  \"alertOnGone\": false,\n  \"minPriceDropPct\": 10,\n  \"skipFirstRun\": true,\n  \"onlyFound\": true,\n  \"quietRunOutput\": \"none\",\n  \"maxStaleMinutes\": 120,\n  \"maxListingsPerSearch\": 48,\n  \"maxResults\": {{ $('Fees & thresholds').first().json.maxNewPerTarget }}\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "filter-new",
+      "name": "Only genuinely new",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1990,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-url",
+              "leftValue": "={{ $json.url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "c-change",
+              "leftValue": "={{ $json.changeType }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "stamp-target",
+      "name": "Stamp the target",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2270,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f0000000-0000-4000-8000-000000000101",
+              "name": "targetBrand",
+              "type": "string",
+              "value": "={{ $('Read target items').item.json.brand }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000102",
+              "name": "targetKeywords",
+              "type": "string",
+              "value": "={{ $('Read target items').item.json.keywords }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000103",
+              "name": "targetType",
+              "type": "string",
+              "value": "={{ ($('Read target items').item.json.type || 'fashion').toString().trim().toLowerCase() }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000104",
+              "name": "compQuery",
+              "type": "string",
+              "value": "={{ [$('Read target items').item.json.brand, $('Read target items').item.json.keywords].filter(Boolean).join(' ') }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000105",
+              "name": "poshQuery",
+              "type": "string",
+              "value": "={{ $('Read target items').item.json.brand ? $('Read target items').item.json.brand + ': ' + $('Read target items').item.json.keywords : $('Read target items').item.json.keywords }}"
+            },
+            {
+              "id": "f0000000-0000-4000-8000-000000000106",
+              "name": "dibsQuery",
+              "type": "string",
+              "value": "={{ ($('Read target items').item.json.type || '').toString().trim().toLowerCase() === 'furniture' ? 'designer: ' + $('Read target items').item.json.brand : '' }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "http-grailed",
+      "name": "Comps on Grailed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2570,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~grailed-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [{{ JSON.stringify($json.compQuery) }}],\n  \"designers\": {{ JSON.stringify($json.targetBrand ? [$json.targetBrand] : []) }},\n  \"listingType\": \"sold\",\n  \"includeSoldComps\": true,\n  \"maxSoldComps\": {{ $('Fees & thresholds').first().json.maxComps }},\n  \"sortBy\": \"newest\",\n  \"onlyFound\": true,\n  \"maxListingsPerSearch\": {{ $('Fees & thresholds').first().json.maxComps }}\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-poshmark",
+      "name": "Comps on Poshmark",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2570,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~poshmark-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [{{ JSON.stringify($json.poshQuery) }}],\n  \"countries\": [\"us\"],\n  \"listingType\": \"sold\",\n  \"includeSoldComps\": true,\n  \"maxSoldComps\": {{ $('Fees & thresholds').first().json.maxComps }},\n  \"sort\": \"newest\",\n  \"onlyFound\": true,\n  \"includeDescription\": false,\n  \"maxListingsPerSearch\": {{ $('Fees & thresholds').first().json.maxComps }}\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "if-luxury",
+      "name": "Luxury or vintage furniture?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2570,
+        680
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-type",
+              "leftValue": "={{ $json.targetType }}",
+              "rightValue": "furniture",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-dibs",
+      "name": "Comps on 1stDibs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2850,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~1stdibs-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"searches\": [{{ JSON.stringify($json.dibsQuery) }}],\n  \"includeKeywords\": {{ JSON.stringify($json.targetKeywords ? [$json.targetKeywords] : []) }},\n  \"sort\": \"newest\",\n  \"availability\": \"all\",\n  \"locale\": \"en\",\n  \"onlyFound\": true,\n  \"maxListingsPerSearch\": {{ $('Fees & thresholds').first().json.maxComps }}\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "noop-dibs",
+      "name": "Skip 1stDibs",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2850,
+        920
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "merge-comps",
+      "name": "Wait for all comps",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3130,
+        680
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      }
+    },
+    {
+      "id": "code-profit",
+      "name": "Work out the profit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3430,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Turn the new Vinted listings + the comp rows from the sell-side marketplaces\n// into ONE profit estimate per listing.\n//\n// Nothing here is per-item: this node runs once and reads whole node outputs,\n// because each comp actor returns MANY rows per buy-side listing. Comps are\n// matched back to their listing by the `searchQuery` field that every actor\n// echoes back - the exact string the HTTP node sent - not by item position.\n//\n// Edit fees, shipping and thresholds in \"Fees & thresholds\", not here.\n\nconst S = $('Fees & thresholds').first().json;\n\nconst USD = Number(S.usdToEur) || 0.88;\nconst FEE = {\n  grailed:  Number(S.grailedFeePct)  || 0,\n  poshmark: Number(S.poshmarkFeePct) || 0,\n  '1stdibs': Number(S.dibsFeePct)    || 0,\n};\nconst SHIP = {\n  grailed:  Number(S.shipCostGrailedEur)  || 0,\n  poshmark: Number(S.shipCostPoshmarkEur) || 0,\n  '1stdibs': Number(S.shipCostDibsEur)    || 0,\n};\nconst MIN_COMPS   = Number(S.minComps) || 3;\nconst MAX_AI      = Number(S.maxAiChecksPerRun) || 0;\nconst BUY_FEE_PCT = Number(S.vintedBuyerFeePct) || 0;\nconst BUY_FEE_EUR = Number(S.vintedBuyerFeeFixedEur) || 0;\n\n// A comp counts on its own above STRONG. Between WEAK and STRONG it is only a\n// candidate, and that is the ONLY thing the AI is ever asked about.\nconst STRONG = 0.55;\nconst WEAK   = 0.25;\n\n// A title with almost nothing in it (\"Carhartt jacket\") scores a perfect\n// overlap against every jacket on the market, so overlap alone must not be\n// trusted below this many informative words. Those listings go to the AI\n// instead of silently collecting the wrong comps.\nconst MIN_TITLE_TOKENS = 3;\n\nconst STOP = new Set(['the','and','for','with','size','mens','womens','men','women',\n  'new','nwt','nwot','used','rare','authentic','genuine','vintage','style','item','sz']);\n\nfunction tokens(s) {\n  return String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]+/g, ' ')\n    .split(/\\s+/).filter(t => t.length > 2 && !STOP.has(t));\n}\nfunction overlap(a, b) {\n  const A = new Set(tokens(a)), B = new Set(tokens(b));\n  if (!A.size || !B.size) return 0;\n  let hit = 0;\n  for (const t of A) if (B.has(t)) hit++;\n  return hit / A.size;\n}\nfunction median(xs) {\n  const v = xs.filter(n => Number.isFinite(n)).sort((x, y) => x - y);\n  if (!v.length) return null;\n  const m = v.length >> 1;\n  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;\n}\nfunction round2(n) { return Math.round(n * 100) / 100; }\n\n// A comp node may not have run at all (1stDibs only runs for furniture rows).\nfunction rowsOf(nodeName) {\n  try { return $(nodeName).all().map(i => i.json); } catch (e) { return []; }\n}\n\nconst grailedRows  = rowsOf('Comps on Grailed');\nconst poshmarkRows = rowsOf('Comps on Poshmark');\nconst dibsRows     = rowsOf('Comps on 1stDibs');\n\n// Normalise one marketplace's rows to { source, title, priceEur, url, size }.\n// Grailed quotes USD and has no priceEur, so it is converted here; Poshmark and\n// 1stDibs both return priceEur themselves. Grailed/Poshmark comps are SOLD\n// prices (listingType: \"sold\"); 1stDibs has no sold-price feed, so its comps\n// are asking prices and read high - that is why it is opt-in per row.\nfunction comps(rows, source, query) {\n  if (!query) return [];\n  return rows\n    .filter(r => r && r.url && r.searchQuery === query)\n    .map(r => {\n      const eur = source === 'grailed'\n        ? (Number(r.soldPrice) || Number(r.price) || 0) * USD\n        : (Number(r.priceEur) || (Number(r.price) || 0) * USD);\n      return {\n        source,\n        title: r.title || '',\n        priceEur: Math.round(eur),\n        url: r.url,\n        size: r.size || '',\n      };\n    })\n    .filter(c => c.priceEur > 0);\n}\n\nconst listings = $('Stamp the target').all().map(i => i.json);\nconst rows = [];\n\nfor (const L of listings) {\n  const pool = [\n    ...comps(grailedRows,  'grailed',  L.compQuery),\n    ...comps(poshmarkRows, 'poshmark', L.poshQuery),\n    ...comps(dibsRows,     '1stdibs',  L.dibsQuery),\n  ].map(c => ({ ...c, match: round2(overlap(L.title, c.title)) }));\n\n  const vagueTitle = tokens(L.title).length < MIN_TITLE_TOKENS;\n\n  const strong = vagueTitle ? [] : pool.filter(c => c.match >= STRONG);\n  const ambiguous = pool\n    .filter(c => vagueTitle ? c.match >= WEAK : (c.match >= WEAK && c.match < STRONG))\n    .sort((a, b) => b.match - a.match).slice(0, 8);\n\n  // What does this listing net on each marketplace we have comps for?\n  // Pick the marketplace with the best net, not the highest sticker price.\n  const bySource = {};\n  for (const c of strong) (bySource[c.source] = bySource[c.source] || []).push(c.priceEur);\n\n  let best = null;\n  for (const src of Object.keys(bySource)) {\n    const med = median(bySource[src]);\n    const net = med * (1 - FEE[src] / 100) - SHIP[src];\n    if (!best || net > best.netAfterFeesEur) {\n      best = {\n        sellOn: src,\n        medianCompEur: Math.round(med),\n        netAfterFeesEur: round2(net),\n        compCount: bySource[src].length,\n      };\n    }\n  }\n\n  const buyPriceEur = Number(L.priceEur) || Number(L.price) || 0;\n  const buyCostEur  = round2(buyPriceEur * (1 + BUY_FEE_PCT / 100) + BUY_FEE_EUR);\n\n  rows.push({\n    listingId: L.listingId || '',\n    changeType: L.changeType || '',\n    buyTitle: L.title || '',\n    buyPriceEur,\n    buyCostEur,\n    buySize: L.size || '',\n    buyCondition: L.condition || '',\n    buyCountry: L.country || '',\n    buyUrl: L.url || '',\n    buyImageUrl: L.imageUrl || '',\n    targetBrand: L.targetBrand || '',\n    targetKeywords: L.targetKeywords || '',\n    targetType: L.targetType || '',\n    sellOn: best ? best.sellOn : '',\n    medianCompEur: best ? best.medianCompEur : null,\n    netAfterFeesEur: best ? best.netAfterFeesEur : null,\n    compCount: best ? best.compCount : 0,\n    estimatedProfitEur: best ? round2(best.netAfterFeesEur - buyCostEur) : null,\n    marginPct: (best && buyCostEur > 0)\n      ? Math.round(((best.netAfterFeesEur - buyCostEur) / buyCostEur) * 1000) / 10\n      : null,\n    comps: strong.sort((a, b) => b.match - a.match).slice(0, 10),\n    ambiguousComps: ambiguous,\n    vagueTitle,\n    // Ask the AI ONLY when the title match was too weak to find enough\n    // confident comps AND there are borderline candidates worth a verdict.\n    wantsAiCheck: (!best || best.compCount < MIN_COMPS) && ambiguous.length > 0,\n    needsAiCheck: false,\n    aiJudged: false,\n    aiNote: '',\n    checkedAt: new Date().toISOString(),\n  });\n}\n\n// Hard cap on AI calls per run. The listings with the most at stake go first:\n// without confident comps, the best proxy for \"worth a verdict\" is the gap\n// between the candidate comps' median and what this listing costs to buy.\nconst wanted = rows\n  .filter(r => r.wantsAiCheck)\n  .sort((a, b) => {\n    const ga = (median(a.ambiguousComps.map(c => c.priceEur)) || 0) - a.buyCostEur;\n    const gb = (median(b.ambiguousComps.map(c => c.priceEur)) || 0) - b.buyCostEur;\n    return gb - ga;\n  });\n\nfor (const r of wanted.slice(0, MAX_AI)) r.needsAiCheck = true;\nfor (const r of wanted.slice(MAX_AI)) {\n  r.aiNote = 'Skipped: over the ' + MAX_AI + ' AI checks allowed per run.';\n}\n\nreturn rows.map(json => ({ json }));\n"
+      }
+    },
+    {
+      "id": "if-ai",
+      "name": "Need an AI tie-break?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3710,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-ai",
+              "leftValue": "={{ $json.needsAiCheck }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "llm-same-item",
+      "name": "Judge: same item?",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        3990,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Buy-side listing on Vinted:\ntitle: {{ $json.buyTitle }}\nbrand tracked: {{ $json.targetBrand }}\nkeywords tracked: {{ $json.targetKeywords }}\nsize: {{ $json.buySize }}\nprice: {{ $json.buyPriceEur }} EUR\n\nCandidate comparable listings (JSON array):\n{{ JSON.stringify($json.ambiguousComps) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You are a resale authentication assistant. You decide ONE narrow question: which of the candidate listings are THE SAME ITEM (same brand, same model/style, same generation) as the buy-side listing. You are only called when title matching was too weak to decide, so the titles you get are genuinely messy - different languages, seller shorthand, model codes, typos.\n\nWhat you receive:\n- The buy-side listing from Vinted: its title, the brand and keywords the user is tracking, its size and its price in EUR.\n- A JSON array of candidate comparable listings, each with `source` (grailed, poshmark or 1stdibs), `title`, `priceEur`, `size`, `url` and `match` (0-1 token overlap with the buy title). Grailed and Poshmark candidates are SOLD prices. 1stDibs candidates are ASKING prices.\n\nHow to decide:\n1. SAME MODEL, not same category. \"Carhartt Detroit jacket J97\" and \"Carhartt Detroit jacket J01\" are the same model line and comparable. \"Carhartt Detroit jacket\" and \"Carhartt Chore coat\" are NOT - different garment, different price. A plain \"Carhartt jacket\" with no model named is NOT a comp for a specific model.\n2. Treat languages as equivalent: veste/giacca/jacke = jacket, chaise = chair, sac = bag.\n3. Model codes and era markers decide ties: J97, J01, CH24, 670, \"90s\", \"Time Life\". If the buy title names a code and a candidate names a different one for a different model, reject it.\n4. Size does NOT have to match - size affects price a little, identity not at all. Never reject on size alone.\n5. Reject reworked, repaired, replica, \"inspired by\", child/baby sizes, and bundles or lots of several items. Those are not comps.\n6. A candidate priced more than 10x or less than one tenth of the buy price is almost certainly a different item - say so rather than confirming it.\n\nSet `confident` to false for any candidate you would keep but are not sure about; the workflow drops those. Keeping nothing is a correct answer: the user would rather miss a flip than buy against the wrong comps. Do not estimate prices, do not give buying advice, do not comment on profit - the workflow does the arithmetic from the comps you confirm.\n\nReply with ONE JSON object and nothing else - no prose, no markdown fence:\n{\"sameItem\": [{\"url\": \"\", \"confident\": true}], \"reason\": \"\"}\n`reason` is one short sentence naming the model you matched on, or why you kept nothing."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3990,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "code-rescore",
+      "name": "Re-score with the AI verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4270,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Re-score ONE listing using only the candidate comps the AI confirmed are the\n// same item. Runs once per item, right after the LLM.\n//\n// The LLM node replaces the item with its own reply, so the listing itself is\n// read back from the IF node that fed the LLM.\n\nconst src = $('Need an AI tie-break?').item.json;\nconst S   = $('Fees & thresholds').first().json;\n\nconst FEE = {\n  grailed:  Number(S.grailedFeePct)  || 0,\n  poshmark: Number(S.poshmarkFeePct) || 0,\n  '1stdibs': Number(S.dibsFeePct)    || 0,\n};\nconst SHIP = {\n  grailed:  Number(S.shipCostGrailedEur)  || 0,\n  poshmark: Number(S.shipCostPoshmarkEur) || 0,\n  '1stdibs': Number(S.shipCostDibsEur)    || 0,\n};\n\nfunction median(xs) {\n  const v = xs.filter(n => Number.isFinite(n)).sort((x, y) => x - y);\n  if (!v.length) return null;\n  const m = v.length >> 1;\n  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;\n}\nfunction round2(n) { return Math.round(n * 100) / 100; }\n\n// The model is told to answer with one JSON object. Pull it out defensively:\n// a wrapped or fenced reply must not take the whole run down.\nlet keepUrls = [];\nlet aiNote = '';\ntry {\n  const raw = String($json.text ?? $json.output ?? $json.response ?? '');\n  const slice = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);\n  const verdict = JSON.parse(slice || raw);\n  aiNote = String(verdict.reason || '').slice(0, 300);\n  keepUrls = Array.isArray(verdict.sameItem)\n    ? verdict.sameItem.filter(x => x && x.url && x.confident !== false).map(x => x.url)\n    : [];\n} catch (e) {\n  aiNote = 'AI reply could not be read, kept the heuristic comps only: ' + e.message;\n}\n\nconst confirmed = (src.ambiguousComps || []).filter(c => keepUrls.includes(c.url));\nconst pool = [...(src.comps || []), ...confirmed];\n\nconst bySource = {};\nfor (const c of pool) (bySource[c.source] = bySource[c.source] || []).push(c.priceEur);\n\nlet best = null;\nfor (const srcName of Object.keys(bySource)) {\n  const med = median(bySource[srcName]);\n  const net = med * (1 - FEE[srcName] / 100) - SHIP[srcName];\n  if (!best || net > best.netAfterFeesEur) {\n    best = {\n      sellOn: srcName,\n      medianCompEur: Math.round(med),\n      netAfterFeesEur: round2(net),\n      compCount: bySource[srcName].length,\n    };\n  }\n}\n\nreturn {\n  json: {\n    ...src,\n    sellOn: best ? best.sellOn : '',\n    medianCompEur: best ? best.medianCompEur : null,\n    netAfterFeesEur: best ? best.netAfterFeesEur : null,\n    compCount: best ? best.compCount : 0,\n    estimatedProfitEur: best ? round2(best.netAfterFeesEur - src.buyCostEur) : null,\n    marginPct: (best && src.buyCostEur > 0)\n      ? Math.round(((best.netAfterFeesEur - src.buyCostEur) / src.buyCostEur) * 1000) / 10\n      : null,\n    comps: pool.slice(0, 10),\n    aiJudged: true,\n    aiConfirmedCount: confirmed.length,\n    aiNote,\n  },\n};\n"
+      }
+    },
+    {
+      "id": "filter-profit",
+      "name": "Profitable enough?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        4550,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c-profit",
+              "leftValue": "={{ $json.estimatedProfitEur }}",
+              "rightValue": "={{ $('Fees & thresholds').first().json.minProfitEur }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "c-margin",
+              "leftValue": "={{ $json.marginPct }}",
+              "rightValue": "={{ $('Fees & thresholds').first().json.minMarginPct }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "c-comps",
+              "leftValue": "={{ $json.compCount }}",
+              "rightValue": "={{ $('Fees & thresholds').first().json.minComps }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "telegram-alert",
+      "name": "Alert on Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4830,
+        200
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendPhoto",
+        "chatId": "YOUR_CHAT_ID",
+        "binaryData": false,
+        "file": "={{ $json.buyImageUrl }}",
+        "additionalFields": {
+          "caption": "=💰 Flip found: ~€{{ $json.estimatedProfitEur }} profit ({{ $json.marginPct }}%)\n{{ $json.buyTitle }}\n\nBUY on Vinted: €{{ $json.buyPriceEur }} (all-in €{{ $json.buyCostEur }}) · size {{ $json.buySize }} · {{ $json.buyCondition }}\n{{ $json.buyUrl }}\n\nSELL on {{ $json.sellOn }}: median €{{ $json.medianCompEur }} from {{ $json.compCount }} comps → €{{ $json.netAfterFeesEur }} after fees + shipping\n{{ $json.aiJudged ? '🤖 comps confirmed by AI: ' + $json.aiNote + '\\n' : '' }}\nComps:\n{{ ($json.comps || []).slice(0, 3).map(c => '· ' + c.source + ' €' + c.priceEur + ' - ' + c.url).join('\\n') }}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram bot"
+        }
+      }
+    },
+    {
+      "id": "sheets-log",
+      "name": "Log every deal",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4550,
+        440
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Deals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "checked at": "={{ $json.checkedAt }}",
+            "brand": "={{ $json.targetBrand }}",
+            "keywords": "={{ $json.targetKeywords }}",
+            "buy title": "={{ $json.buyTitle }}",
+            "buy price EUR": "={{ $json.buyPriceEur }}",
+            "buy all-in EUR": "={{ $json.buyCostEur }}",
+            "size": "={{ $json.buySize }}",
+            "condition": "={{ $json.buyCondition }}",
+            "change": "={{ $json.changeType }}",
+            "sell on": "={{ $json.sellOn }}",
+            "median comp EUR": "={{ $json.medianCompEur }}",
+            "net after fees EUR": "={{ $json.netAfterFeesEur }}",
+            "comps used": "={{ $json.compCount }}",
+            "est profit EUR": "={{ $json.estimatedProfitEur }}",
+            "margin %": "={{ $json.marginPct }}",
+            "AI judged": "={{ $json.aiJudged }}",
+            "AI note": "={{ $json.aiNote }}",
+            "buy url": "={{ $json.buyUrl }}",
+            "comp urls": "={{ ($json.comps || []).map(c => c.url).join(' | ') }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "Fees & thresholds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fees & thresholds": {
+      "main": [
+        [
+          {
+            "node": "Read target items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read target items": {
+      "main": [
+        [
+          {
+            "node": "Find new Vinted listings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find new Vinted listings": {
+      "main": [
+        [
+          {
+            "node": "Only genuinely new",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only genuinely new": {
+      "main": [
+        [
+          {
+            "node": "Stamp the target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stamp the target": {
+      "main": [
+        [
+          {
+            "node": "Comps on Grailed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Comps on Poshmark",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Luxury or vintage furniture?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comps on Grailed": {
+      "main": [
+        [
+          {
+            "node": "Wait for all comps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comps on Poshmark": {
+      "main": [
+        [
+          {
+            "node": "Wait for all comps",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Luxury or vintage furniture?": {
+      "main": [
+        [
+          {
+            "node": "Comps on 1stDibs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip 1stDibs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comps on 1stDibs": {
+      "main": [
+        [
+          {
+            "node": "Wait for all comps",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Skip 1stDibs": {
+      "main": [
+        [
+          {
+            "node": "Wait for all comps",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Wait for all comps": {
+      "main": [
+        [
+          {
+            "node": "Work out the profit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work out the profit": {
+      "main": [
+        [
+          {
+            "node": "Need an AI tie-break?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need an AI tie-break?": {
+      "main": [
+        [
+          {
+            "node": "Judge: same item?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Profitable enough?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log every deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Judge: same item?",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge: same item?": {
+      "main": [
+        [
+          {
+            "node": "Re-score with the AI verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-score with the AI verdict": {
+      "main": [
+        [
+          {
+            "node": "Profitable enough?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log every deal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Profitable enough?": {
+      "main": [
+        [
+          {
+            "node": "Alert on Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

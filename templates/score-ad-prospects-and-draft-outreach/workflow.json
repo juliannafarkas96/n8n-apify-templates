@@ -1,0 +1,795 @@
+{
+  "name": "Score ad prospects and draft outreach with Apify, Google Sheets and OpenAI",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Score ad prospects and draft outreach with Apify, Google Sheets and OpenAI\n\n**For:** paid-media and growth agencies doing outbound.\n\n### How it works\n1. Reads a Google Sheet of company domains (a `domain` column; `company` is optional).\n2. Four Apify actors run once for the whole list: ads on Google, LinkedIn, Meta, Microsoft and Snapchat; LinkedIn ad count and ad types; website tags and pixels; open marketing roles.\n3. A Code node scores every company 0-100 with weights you can edit.\n4. OpenAI writes a 3-sentence opener that names the gap.\n5. Scores go back to the sheet, the top 5 go to Slack, and a weekly check alerts you when a company starts or stops advertising.\n\n### Setup\n1. Create ONE **Header Auth** credential named `Apify token` (Name `Authorization`, Value `Bearer YOUR_APIFY_TOKEN`, from console.apify.com/settings/integrations). All four HTTP nodes use it.\n2. Add Google Sheets credentials to **Read company domains** and **Write the scores back**, both on the same tab.\n3. Add your OpenAI key to **OpenAI Chat Model**, or swap in any chat model.\n4. Add Slack credentials and a channel to both Slack nodes, or delete them.\n5. Test with 5 rows before the Monday schedule runs on 500.\n\n### Customization\nEdit the weights on line 5 of the score Code node. Add a Meta token (`metaAccessToken`) in *Check ads on every platform* to switch Meta on. Cost: about $4.25 per 100 domains found; a miss is free.\n\nMade by the actors' author.",
+        "height": 690,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Your prospect list\nRun it now, or every Monday. Reads your sheet (with last week's results), then cleans the domains into one list for all four lookups.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1 - your list"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        850,
+        200
+      ],
+      "name": "Run it now"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        440
+      ],
+      "name": "Every Monday 7am"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Prospects"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        320
+      ],
+      "name": "Read company domains",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn the Google Sheet rows into ONE clean, de-duplicated domain list.\n//\n// Every actor below is called ONCE with the whole list (not once per row), so a\n// 200-company sheet costs one actor start, not 200. Change the column name here\n// if your sheet calls it something else.\nconst DOMAIN_COLUMN = 'domain';\n\nconst norm = (v) => String(v ?? '')\n  .trim()\n  .toLowerCase()\n  .replace(/^https?:\\/\\//, '')\n  .replace(/^www\\./, '')\n  .replace(/[/?#].*$/, '')\n  .replace(/:\\d+$/, '');\n\nconst titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1);\n\nconst seen = new Set();\nconst rows = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const domain = norm(j[DOMAIN_COLUMN] ?? j.Domain ?? j.website ?? j.url ?? j.store);\n  if (!domain || !domain.includes('.') || seen.has(domain)) continue;\n  seen.add(domain);\n\n  // LinkedIn's Ad Library is a NAME search - it has no domain filter. We use the\n  // sheet's `company` column when it has one, otherwise the domain's own label\n  // (gymshark.com -> Gymshark), which is what the live test matched on.\n  const sheetName = String(j.company ?? j.Company ?? j.companyName ?? '').trim();\n  const linkedinName = sheetName || titleCase(domain.replace(/\\.[a-z.]{2,}$/, ''));\n\n  rows.push({\n    domain,\n    linkedinName,\n    // Carried over from the sheet so the weekly branch can diff against last week.\n    previousPlatforms: String(j['ad platforms'] ?? '').trim(),\n    previousScore: Number(j.score ?? 0) || 0,\n  });\n}\n\nif (!rows.length) {\n  throw new Error(`No usable domains found. Expected a \"${DOMAIN_COLUMN}\" column with values like acme.com.`);\n}\n\nreturn [{ json: {\n  count: rows.length,\n  domains: rows.map((r) => r.domain),\n  rows,\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        320
+      ],
+      "name": "Clean the domain list"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Four lookups, one call each\nAds on every platform, LinkedIn ad detail for confirmed advertisers only, site tags and pixels, open marketing roles. A blocked target is scored as absent, not as an error.",
+        "height": 870,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2 - the four lookups"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": {{ JSON.stringify($json.domains) }},\n  \"onlyFound\": false,\n  \"checkGoogleAds\": true,\n  \"checkLinkedinAds\": true,\n  \"checkMetaAds\": true,\n  \"checkMicrosoftAds\": true,\n  \"checkSnapchatAds\": true,\n  \"adsMarket\": \"DE\",\n  \"columns\": [\"advertiserName\", \"googleAdsFound\", \"googleAdsCount\", \"googleAdsLast30Days\", \"linkedinAdsFound\", \"linkedinAdsCount\", \"metaAdsFound\", \"metaAdsCount\", \"metaAdsReason\", \"anyAds\", \"platformsActive\", \"sampleAdUrls\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        200
+      ],
+      "name": "Check ads on every platform",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Only the companies that showed up in the LinkedIn Ad Library get the detailed\n// LinkedIn lookup. Everyone else is skipped, so you never pay for a lookup that\n// has nothing to find.\nconst norm = (v) => String(v ?? '').trim().toLowerCase()\n  .replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/[/?#].*$/, '');\n\nconst plan = $('Clean the domain list').first().json.rows;\nconst nameFor = {};\nfor (const r of plan) nameFor[r.domain] = r.linkedinName;\n\nconst names = [];\nconst onLinkedIn = [];\n\nfor (const item of $input.all()) {\n  const r = item.json;\n  const platforms = Array.isArray(r.platformsActive) ? r.platformsActive : [];\n  const hasLinkedIn = r.linkedinAdsFound === true || platforms.includes('linkedin');\n  if (!hasLinkedIn) continue;\n\n  const domain = norm(r.query);\n  const name = nameFor[domain];\n  if (!name || names.includes(name)) continue;\n  names.push(name);\n  onLinkedIn.push(domain);\n}\n\n// Nothing on LinkedIn: send one harmless name so the node still returns a row\n// shape the scorer can read, rather than failing on an empty required field.\nreturn [{ json: {\n  linkedinNames: names.length ? names : ['__none__'],\n  onLinkedIn,\n  skipped: names.length === 0,\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1990,
+        200
+      ],
+      "name": "Keep only LinkedIn advertisers"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~linkedin-ads-presence-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": {{ JSON.stringify($json.linkedinNames) }},\n  \"onlyFound\": false,\n  \"deltaName\": \"agency-ad-prospecting\",\n  \"columns\": [\"advertiserName\", \"adCount\", \"adsLast30d\", \"activeLast30d\", \"adTypesInSample\", \"adLibraryUrl\", \"isNew\", \"changeType\", \"changePct\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2270,
+        200
+      ],
+      "name": "LinkedIn ad detail",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tech-stack-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"websites\": {{ JSON.stringify($json.domains) }},\n  \"onlyFound\": false,\n  \"expandRows\": false,\n  \"columns\": [\"detectedCount\", \"detected\", \"server\", \"poweredBy\", \"generatorMetaTag\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        440
+      ],
+      "name": "Detect analytics and pixels",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": {{ JSON.stringify($json.domains) }},\n  \"onlyFound\": false,\n  \"includeJobs\": true,\n  \"maxJobsPerCompany\": 10,\n  \"deltaName\": \"agency-ad-prospecting\",\n  \"columns\": [\"rowType\", \"domain\", \"companyName\", \"atsName\", \"careersUrl\", \"openRoles\", \"byDepartment\", \"byLocation\", \"remoteShare\", \"newestPostingAt\", \"newRolesSinceLastRun\", \"closedRolesSinceLastRun\", \"jobTitle\", \"jobDepartment\", \"jobLocation\", \"jobUrl\", \"note\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        680
+      ],
+      "name": "Check hiring signals",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2570,
+        440
+      ],
+      "name": "Wait for all four"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Score 0-100\nJoins all results by domain. Points: ads 25, hiring role 20, platform gap 20, 10+ LinkedIn ads 15, promo-only LinkedIn 10, any role 5, tracking 5.",
+        "height": 870,
+        "width": 540,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2500,
+        0
+      ],
+      "name": "Section 3 - the score"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---------------------------------------------------------------------------\n// Score every company 0-100 as an ad-agency prospect. All weights are here and\n// in the sticky note next to this node - change them, nothing else breaks.\n// ---------------------------------------------------------------------------\nconst W = {\n  runsAdsSomewhere:   25, // has a paid-media budget today\n  hiringMarketing:    20, // hiring marketing/growth = budget is growing\n  platformGap:        20, // advertises, but not on every major platform = your pitch\n  activeSpender:      15, // >= 10 LinkedIn ads in the last 30 days = real programme\n  linkedinJobsOnly:   10, // only job/follow promos on LinkedIn = no paid programme yet\n  hiringAtAll:         5, // any open role at all\n  trackingInstalled:   5, // a tag manager / analytics / pixel is live\n};\nconst MARKETING = /market|growth|brand|demand|acquisi|performance|paid|media|seo|content|communicat|ecommerce|e-commerce|crm|lifecycle|partnership/i;\nconst MAJOR = ['google', 'linkedin', 'meta'];\n\nconst norm = (v) => String(v ?? '').trim().toLowerCase()\n  .replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/[/?#].*$/, '');\n\nconst plan = $('Clean the domain list').first().json.rows;\n\n// Every actor echoes your input back as `query`, and rows do NOT come back in\n// the order they went in - so everything below is joined by domain, never by\n// position. tech-stack-lookup echoes `https://acme.com`, hence norm().\nconst byDomain = (nodeName) => {\n  const map = {};\n  let items = [];\n  try { items = $(nodeName).all(); } catch (e) { return map; }\n  for (const it of items) map[norm(it.json.query ?? it.json.domain)] = it.json;\n  return map;\n};\n\nconst ads  = byDomain('Check ads on every platform');\nconst tech = byDomain('Detect analytics and pixels');\n\n// company-hiring-signal returns a company row plus (optionally) one row per job.\nconst hiring = {};\nconst jobsByDomain = {};\ntry {\n  for (const it of $('Check hiring signals').all()) {\n    const d = norm(it.json.query ?? it.json.domain);\n    if (it.json.rowType === 'job') (jobsByDomain[d] = jobsByDomain[d] || []).push(it.json);\n    else hiring[d] = it.json;\n  }\n} catch (e) { /* node not run */ }\n\n// LinkedIn detail is keyed by the NAME we searched, not by a domain - LinkedIn's\n// Ad Library has no domain filter. Second key is the squashed name, so \"monday.com\"\n// still finds \"Monday\" if you later change the name in your sheet.\nconst squash = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');\nconst li = {};\ntry {\n  for (const it of $('LinkedIn ad detail').all()) {\n    const q = String(it.json.query ?? '');\n    li[q.toLowerCase()] = it.json;\n    li[squash(q)] = it.json;\n    li[squash(q.replace(/\\.[a-z.]{2,}$/, ''))] = it.json;\n  }\n} catch (e) { /* node not run */ }\n\nconst out = [];\n\nfor (const p of plan) {\n  const a = ads[p.domain] || {};\n  const t = tech[p.domain] || {};\n  const h = hiring[p.domain] || {};\n  const l = li[String(p.linkedinName).toLowerCase()]\n         || li[squash(p.linkedinName)]\n         || li[squash(p.domain.replace(/\\.[a-z.]{2,}$/, ''))]\n         || {};\n  const jobs = jobsByDomain[p.domain] || [];\n\n  // --- ads -----------------------------------------------------------------\n  const platforms = Array.isArray(a.platformsActive) ? a.platformsActive : [];\n  const runsAds = a.anyAds === true || platforms.length > 0;\n  const missing = MAJOR.filter((m) => !platforms.includes(m));\n  // Meta is only checked when you supply a Meta token, so an unchecked Meta is\n  // not evidence of a gap - drop it from the gap list when it was never checked.\n  const metaUnchecked = typeof a.metaAdsReason === 'string' && /token/i.test(a.metaAdsReason);\n  const gaps = missing.filter((m) => !(m === 'meta' && metaUnchecked));\n  const platformGap = runsAds && gaps.length > 0;\n\n  // --- LinkedIn detail -----------------------------------------------------\n  const adTypes = Array.isArray(l.adTypesInSample) ? l.adTypesInSample : [];\n  const paidTypes = adTypes.filter((x) => /^SPONSORED/i.test(x));\n  const linkedinJobsOnly = adTypes.length > 0 && paidTypes.length === 0;\n  const adsLast30d = Number(l.adsLast30d ?? 0) || 0;\n  const activeSpender = adsLast30d >= 10;\n  // LinkedIn matches on name, so a reseller or partner page can answer instead of\n  // the company itself. Flag it rather than silently trusting it.\n  const liAdvertiser = String(l.advertiserName ?? '');\n  const linkedinMatch = !liAdvertiser ? 'none'\n    : liAdvertiser.toLowerCase() === String(p.linkedinName).toLowerCase() ? 'exact' : 'review';\n\n  // --- hiring --------------------------------------------------------------\n  const openRoles = Number(h.openRoles ?? 0) || 0;\n  const byDept = (h.byDepartment && typeof h.byDepartment === 'object') ? h.byDepartment : {};\n  let marketingRoles = 0;\n  for (const [dept, n] of Object.entries(byDept)) if (MARKETING.test(dept)) marketingRoles += Number(n) || 0;\n  // Named examples come from the job-row sample, which is alphabetical - so it is\n  // a nice-to-have on top of the department counts, never the signal itself.\n  const marketingTitles = jobs\n    .filter((j) => MARKETING.test(String(j.jobTitle ?? '')) || MARKETING.test(String(j.jobDepartment ?? '')))\n    .map((j) => j.jobTitle).filter(Boolean).slice(0, 3);\n  const hiringMarketing = marketingRoles > 0 || marketingTitles.length > 0;\n\n  // --- tech stack ----------------------------------------------------------\n  const detected = Array.isArray(t.detected) ? t.detected : [];\n  const techNames = detected.map((d) => d.name).filter(Boolean);\n  const trackingInstalled = detected.some((d) => /tag-manager|analytics|pixel|tracking|advertis/i.test(String(d.category ?? '')));\n\n  // --- score ---------------------------------------------------------------\n  const hits = [];\n  let score = 0;\n  const add = (cond, key, label) => { if (cond) { score += W[key]; hits.push(label); } };\n  add(runsAds,           'runsAdsSomewhere', `runs ads (${platforms.join(', ') || 'yes'})`);\n  add(hiringMarketing,   'hiringMarketing',  `hiring ${marketingRoles || marketingTitles.length} marketing role(s)`);\n  add(platformGap,       'platformGap',      `not advertising on ${gaps.join(', ')}`);\n  add(activeSpender,     'activeSpender',    `${adsLast30d} LinkedIn ads in 30 days`);\n  add(linkedinJobsOnly,  'linkedinJobsOnly', 'LinkedIn presence is job/follow promos only');\n  add(openRoles > 0,     'hiringAtAll',      `${openRoles} open role(s)`);\n  add(trackingInstalled, 'trackingInstalled','analytics/pixel installed');\n\n  out.push({ json: {\n    domain: p.domain,\n    company: h.companyName || a.advertiserName || p.linkedinName,\n    score,\n    signals: hits.join('; ') || 'no signals found',\n    // the pitch, in one line\n    gap: platformGap ? `no ads on ${gaps.join(', ')}`\n       : linkedinJobsOnly ? 'no paid LinkedIn programme'\n       : !runsAds ? 'not advertising anywhere we can see'\n       : 'covering the major platforms already',\n    adPlatforms: platforms.join(', '),\n    runsAds,\n    googleAds: platforms.includes('google'),\n    linkedinAds: platforms.includes('linkedin'),\n    metaAds: platforms.includes('meta'),\n    metaChecked: !metaUnchecked,\n    missingPlatforms: gaps.join(', '),\n    linkedinAdsLast30d: adsLast30d,\n    linkedinAdsTotal: Number(l.adCount ?? 0) || 0,\n    linkedinAdTypes: adTypes.join(', '),\n    linkedinJobsOnly,\n    linkedinAdvertiser: liAdvertiser,\n    linkedinMatch,\n    linkedinAdLibraryUrl: l.adLibraryUrl || '',\n    openRoles,\n    marketingRoles,\n    marketingTitles: marketingTitles.join('; '),\n    ats: h.atsName || '',\n    careersUrl: h.careersUrl || '',\n    techStack: techNames.join(', '),\n    trackingInstalled,\n    // week-over-week, filled by the actors' own watchlist columns\n    linkedinChangeType: l.changeType || '',\n    linkedinChangePct: l.changePct ?? '',\n    newRolesSinceLastRun: h.newRolesSinceLastRun ?? '',\n    closedRolesSinceLastRun: h.closedRolesSinceLastRun ?? '',\n    previousPlatforms: p.previousPlatforms,\n    previousScore: p.previousScore,\n    checkedAt: new Date().toISOString(),\n  } });\n}\n\nreturn out.sort((x, y) => y.json.score - x.json.score);\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2850,
+        440
+      ],
+      "name": "Score the prospect 0-100"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Name the gap\nOne short completion per company, using only the signals returned. Swap OpenAI for any chat model without touching the prompt.",
+        "height": 870,
+        "width": 540,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3080,
+        0
+      ],
+      "name": "Section 4 - the opener"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You write the first three sentences of a cold email from a paid-media agency to a prospective client.\n\nTHE COMPANY\nCompany: {{ $json.company }}\nDomain: {{ $json.domain }}\nProspect score (0-100): {{ $json.score }}\n\nWHAT WE KNOW (all of it measured from public ad libraries, the company's own site and its job board - nothing else)\nAdvertising on: {{ $json.adPlatforms || 'nothing we could find' }}\nNOT advertising on: {{ $json.missingPlatforms || 'none of the major platforms are missing' }}\nMeta Ad Library actually checked: {{ $json.metaChecked }}\nLinkedIn ads in the last 30 days: {{ $json.linkedinAdsLast30d }}\nLinkedIn ad types seen: {{ $json.linkedinAdTypes || 'none' }}\nLinkedIn presence is job/follow promos only (i.e. no paid programme): {{ $json.linkedinJobsOnly }}\nOpen roles right now: {{ $json.openRoles }}\nMarketing/growth roles among them: {{ $json.marketingRoles }}\nMarketing job titles seen: {{ $json.marketingTitles || 'none in the sample' }}\nAnalytics / pixels / tag managers installed: {{ $json.techStack || 'none detected' }}\nThe gap, in one line: {{ $json.gap }}\n\nHOW TO WRITE IT\n1. Sentence one: one specific thing they are already doing, with the number. \"You've had {{ $json.linkedinAdsLast30d }} LinkedIn ads live in the last 30 days\" beats \"I see you're active on LinkedIn\".\n2. Sentence two: the gap. Name the platform they are missing, or the fact that their only LinkedIn presence is job promos rather than paid campaigns.\n3. Sentence three: tie it to the hiring signal if there is one - a company hiring a growth or performance marketer has already signed off the budget. If there is no hiring signal, end on what you would look at first instead.\n\nRULES\n- Use ONLY the facts above. Never invent a metric, a spend figure, a tool, a person's name or a competitor.\n- If \"Meta Ad Library actually checked\" is false, do NOT claim they are not running Meta ads - we did not look. Say nothing about Meta.\n- If they are advertising nowhere we could find, say that plainly and treat it as the opportunity, not as a criticism.\n- Plain text. Exactly three sentences. No subject line, no greeting, no sign-off, no bullet points, no em dashes.\n- Second person, specific, calm. No \"I hope this finds you well\", no \"I couldn't help but notice\", no exclamation marks.\n\nWrite the three sentences now and nothing else.",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        3150,
+        440
+      ],
+      "name": "Write the opener",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3150,
+        680
+      ],
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The LLM node returns only `text`, so re-attach it to the scored row it belongs to.\n// Both lists come out of the same branch, one item in, one item out, in order - so\n// position pairing is safe here (unlike the actor outputs, which are joined by domain).\nconst scored = $('Score the prospect 0-100').all();\n\nreturn $input.all().map((item, i) => ({\n  json: {\n    ...(scored[i] ? scored[i].json : {}),\n    opener: String(item.json.text ?? '').trim(),\n  },\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3430,
+        440
+      ],
+      "name": "Attach the opener"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - Sheet and Slack\nSorted best-first and written back, one row per domain. The top 5 go to Slack.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3660,
+        0
+      ],
+      "name": "Section 5 - sheet and Slack"
+    },
+    {
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [
+            {
+              "fieldName": "score",
+              "order": "descending"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [
+        3730,
+        320
+      ],
+      "name": "Sort by score"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Prospects"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ $json.domain }}",
+            "company": "={{ $json.company }}",
+            "score": "={{ $json.score }}",
+            "signals": "={{ $json.signals }}",
+            "gap": "={{ $json.gap }}",
+            "ad platforms": "={{ $json.adPlatforms }}",
+            "missing platforms": "={{ $json.missingPlatforms }}",
+            "linkedin ads 30d": "={{ $json.linkedinAdsLast30d }}",
+            "linkedin ad types": "={{ $json.linkedinAdTypes }}",
+            "linkedin match": "={{ $json.linkedinMatch }}",
+            "open roles": "={{ $json.openRoles }}",
+            "marketing roles": "={{ $json.marketingRoles }}",
+            "marketing titles": "={{ $json.marketingTitles }}",
+            "ats": "={{ $json.ats }}",
+            "tech stack": "={{ $json.techStack }}",
+            "opener": "={{ $json.opener }}",
+            "checked at": "={{ $json.checkedAt }}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4010,
+        200
+      ],
+      "name": "Write the scores back",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "maxItems": 5
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        4010,
+        440
+      ],
+      "name": "Top 5 only"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*{{ $json.score }}/100 - {{ $json.company }}* ({{ $json.domain }})\n*The gap:* {{ $json.gap }}\n*Signals:* {{ $json.signals }}\n{{ $json.linkedinMatch === 'review' ? '⚠️ LinkedIn answered as \"' + $json.linkedinAdvertiser + '\" - check it is really them.\\n' : '' }}>{{ ($json.opener || '(no opener - add your model credential)').replace(/\\n/g, ' ') }}\n\n{{ $json.linkedinAdLibraryUrl }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4290,
+        440
+      ],
+      "name": "Slack: top 5 prospects",
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 6 - Weekly change alert\nCompares with last week's platforms, LinkedIn volume and open roles. Only companies that moved reach Slack.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3660,
+        670
+      ],
+      "name": "Section 6 - weekly change alert"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Week-over-week: who STARTED or STOPPED advertising on a platform?\n//\n// Two sources, both free:\n//  1. `previousPlatforms` - the \"ad platforms\" cell this workflow wrote to your\n//     sheet last week, read back by \"Read company domains\" before it is overwritten.\n//     ads-presence-unified-lookup has no watchlist of its own, so this sheet\n//     column IS the memory for Google / Meta / Microsoft / Snapchat.\n//  2. `linkedinChangeType` / `linkedinChangePct` - filled by\n//     linkedin-ads-presence-lookup because the node names a watchlist\n//     (\"Watchlist name\"), which turns on its change columns without turning on\n//     its filter. No second call, no extra charge.\n//\n// Only companies with something to report come out of this node.\nconst out = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const now  = String(j.adPlatforms || '').split(',').map((s) => s.trim()).filter(Boolean);\n  const then = String(j.previousPlatforms || '').split(',').map((s) => s.trim()).filter(Boolean);\n\n  // First week for this company: nothing to compare against, so stay quiet.\n  const firstSeen = then.length === 0 && !j.previousPlatforms;\n\n  const started = firstSeen ? [] : now.filter((p) => !then.includes(p));\n  const stopped = firstSeen ? [] : then.filter((p) => !now.includes(p));\n\n  const scaled = /SCALED|STARTED|STOPPED/i.test(String(j.linkedinChangeType || ''))\n    ? `LinkedIn ${String(j.linkedinChangeType).toLowerCase()}${j.linkedinChangePct !== '' ? ` (${j.linkedinChangePct}%)` : ''}`\n    : '';\n\n  const newRoles = Number(j.newRolesSinceLastRun ?? 0) || 0;\n\n  const headlines = [\n    ...started.map((p) => `started advertising on ${p}`),\n    ...stopped.map((p) => `stopped advertising on ${p}`),\n    scaled,\n    newRoles > 0 ? `${newRoles} new open role(s)` : '',\n  ].filter(Boolean);\n\n  if (!headlines.length) continue;\n\n  out.push({ json: {\n    domain: j.domain,\n    company: j.company,\n    score: j.score,\n    changed: true,\n    headline: headlines.join(', '),\n    startedOn: started.join(', '),\n    stoppedOn: stopped.join(', '),\n    linkedinChange: scaled,\n    newRoles,\n    adPlatforms: j.adPlatforms,\n    previousPlatforms: j.previousPlatforms,\n    linkedinAdLibraryUrl: j.linkedinAdLibraryUrl,\n    checkedAt: j.checkedAt,\n  } });\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3730,
+        870
+      ],
+      "name": "Compare with last week"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "changed-1",
+              "leftValue": "={{ $json.changed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4010,
+        870
+      ],
+      "name": "Anything changed?"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=🔔 *{{ $json.company }}* ({{ $json.domain }}) {{ $json.headline }}\n\n*Now advertising on:* {{ $json.adPlatforms || 'nothing we can see' }}\n*Last week:* {{ $json.previousPlatforms || '(first time we checked)' }}\n*Prospect score:* {{ $json.score }}/100\n{{ $json.linkedinAdLibraryUrl }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4290,
+        870
+      ],
+      "name": "Slack: ad presence changed",
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        4290,
+        1110
+      ],
+      "name": "No change - stay quiet"
+    }
+  ],
+  "connections": {
+    "Run it now": {
+      "main": [
+        [
+          {
+            "node": "Read company domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday 7am": {
+      "main": [
+        [
+          {
+            "node": "Read company domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read company domains": {
+      "main": [
+        [
+          {
+            "node": "Clean the domain list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean the domain list": {
+      "main": [
+        [
+          {
+            "node": "Check ads on every platform",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Detect analytics and pixels",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check hiring signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ads on every platform": {
+      "main": [
+        [
+          {
+            "node": "Keep only LinkedIn advertisers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only LinkedIn advertisers": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn ad detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn ad detail": {
+      "main": [
+        [
+          {
+            "node": "Wait for all four",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect analytics and pixels": {
+      "main": [
+        [
+          {
+            "node": "Wait for all four",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Check hiring signals": {
+      "main": [
+        [
+          {
+            "node": "Wait for all four",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Wait for all four": {
+      "main": [
+        [
+          {
+            "node": "Score the prospect 0-100",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score the prospect 0-100": {
+      "main": [
+        [
+          {
+            "node": "Write the opener",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the opener",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the opener": {
+      "main": [
+        [
+          {
+            "node": "Attach the opener",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach the opener": {
+      "main": [
+        [
+          {
+            "node": "Sort by score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort by score": {
+      "main": [
+        [
+          {
+            "node": "Write the scores back",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Top 5 only",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Compare with last week",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Top 5 only": {
+      "main": [
+        [
+          {
+            "node": "Slack: top 5 prospects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with last week": {
+      "main": [
+        [
+          {
+            "node": "Anything changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything changed?": {
+      "main": [
+        [
+          {
+            "node": "Slack: ad presence changed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No change - stay quiet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

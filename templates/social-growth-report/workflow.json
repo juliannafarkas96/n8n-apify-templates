@@ -1,0 +1,465 @@
+{
+  "name": "Weekly AI report on your tracked YouTube, TikTok and Instagram accounts' growth",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Weekly AI growth report: YouTube, TikTok and Instagram\n\nFor creators and social teams who want one message a week instead of three dashboards.\n\n### How it works\n1. Every Monday at 08:00, reads the accounts you track on all three platforms.\n2. Three Apify actors fetch YouTube, TikTok and Instagram stats in parallel. You are charged only for accounts found.\n3. An AI writes one short report: current counts, what each account posted and what stood out.\n4. The report goes to Slack, email or both.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on all three HTTP Request nodes.\n2. In \"Set accounts to track\", list one account per line per platform (YouTube `@MrBeast`, TikTok `khaby.lame`, Instagram `natgeo`).\n3. Add your OpenAI key to \"OpenAI Chat Model\", or swap in Google Gemini (free tier).\n4. Keep Slack, Gmail or both, and delete the other.\n5. Activate. Change the schedule on the trigger if you like.\n\n### Customization\n`postsPerAccount` caps Instagram posts read per account and is your budget dial: 3 is plenty. To skip a platform, delete its HTTP node and reduce the merge to 2 inputs.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Accounts to track\nOne list per platform, set once. `postsPerAccount` caps how many Instagram posts are read.",
+        "height": 390,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Three platforms in parallel\nYouTube, TikTok and Instagram stats, merged into one set of numbers.",
+        "height": 870,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1380,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - AI report\nBundles the week's numbers and writes one short report. Any chat model works, and the prompt needs no change.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Delivery\nSlack and Gmail get the same report. Keep one or both.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2580,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Every Monday morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-accounts",
+      "name": "Set accounts to track",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b2c3d4e5-0001-4000-8000-000000000001",
+              "name": "youtubeChannels",
+              "type": "string",
+              "value": "@MrBeast\n@mkbhd\n@Veritasium"
+            },
+            {
+              "id": "b2c3d4e5-0002-4000-8000-000000000002",
+              "name": "tiktokHandles",
+              "type": "string",
+              "value": "khaby.lame\ncharlidamelio\nzachking"
+            },
+            {
+              "id": "b2c3d4e5-0003-4000-8000-000000000003",
+              "name": "instagramUsernames",
+              "type": "string",
+              "value": "natgeo\nnasa"
+            },
+            {
+              "id": "b2c3d4e5-0004-4000-8000-000000000004",
+              "name": "postsPerAccount",
+              "type": "number",
+              "value": 3
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-youtube",
+      "name": "Get YouTube stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~youtube-channel-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channels: $json.youtubeChannels.split('\\n').map(s => s.trim()).filter(s => s), includeRecentVideos: 3, expandRows: false, onlyFound: true, columns: ['handle', 'title', 'subscriberCount', 'videoCount', 'viewCount', 'recentVideos'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-tiktok",
+      "name": "Get TikTok stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tiktok-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $json.tiktokHandles.split('\\n').map(s => s.trim()).filter(s => s), onlyFound: true, columns: ['handle', 'nickname', 'verified', 'followerCount', 'heartCount', 'videoCount'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-instagram",
+      "name": "Get Instagram stats and posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1450,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ig-profile-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ usernames: $json.instagramUsernames.split('\\n').map(s => s.trim()).filter(s => s), limit: Number($json.postsPerAccount), mediaType: 'posts', detail: 'basic', includeProfile: true, expandRows: true, onlyFound: true, columns: ['username', 'kind', 'full_name', 'followers', 'posts_count', 'is_verified', 'url', 'posted_at', 'caption', 'like_count', 'comment_count'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "merge-platforms",
+      "name": "Bring all three platforms together",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1730,
+        440
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      }
+    },
+    {
+      "id": "aggregate-week",
+      "name": "Bundle the week's numbers",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2050,
+        200
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "accounts",
+        "options": {}
+      }
+    },
+    {
+      "id": "write-report",
+      "name": "Write the report",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2330,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=This week's numbers for the accounts I track:\n\n{{ JSON.stringify($json.accounts.map(r => Object.fromEntries(Object.entries(r).filter(e => e[0] !== 'raw')))) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You write a short weekly social-media growth report for one person or team. You are given raw rows from three Apify actors, one per platform, already merged into a single list. Nothing else.\n\nHow to tell the rows apart:\n- YouTube rows have `handle`, `title`, `subscriberCount`, `videoCount`, `viewCount` and a `recentVideos` array (each with `videoTitle`, `videoViewCount`, `videoPublishedText`, `videoDurationText`).\n- TikTok rows have `handle`, `nickname`, `followerCount`, `heartCount` (total likes), `videoCount`, `verified`.\n- Instagram rows have `username` and a `kind` field: `kind: \"profile\"` rows carry `followers`, `posts_count`, `full_name`, `is_verified`; `kind: \"post\"` rows carry `url`, `posted_at`, `caption`, `like_count`, `comment_count`. Group every Instagram post row under its own `username`.\n- A row with `found: false` means that account could not be read this week. Say so in one line rather than guessing.\n\nWrite the report like this:\n\n1. A one-line headline: how many accounts were checked, across how many platforms.\n2. Then one section per platform, in this order: YouTube, TikTok, Instagram. Use the platform name as the heading.\n3. Inside each section, one short block per account: its name or handle, its current subscriber or follower count (write large numbers readably, e.g. 21.3M), and one sentence on notable new content — the newest upload or post, its title or a short caption snippet, and its views, likes or comments.\n4. End with a two-to-four-line \"What stands out this week\" summary: the best-performing piece of content across all platforms, and any account that looks quiet (no recent content, or no data at all).\n\nRules:\n- Use only the numbers in the data. Never estimate, extrapolate or invent a figure.\n- You are given a single snapshot, not a comparison with last week, so do NOT claim growth, gains or losses, percentages or trends over time. Report the current numbers and what is new.\n- Plain text suitable for a Slack message or an email body. Short lines, no markdown tables, no emoji, no exclamation marks, no filler.\n- If the data is empty, say exactly that and stop."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        2330,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "send-slack",
+      "name": "Send report to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2650,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*Weekly social growth report*\n\n{{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "id": "send-gmail",
+      "name": "Email the report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2650,
+        440
+      ],
+      "parameters": {
+        "sendTo": "",
+        "subject": "=Weekly social growth report - {{ $now.format('d LLL yyyy') }}",
+        "message": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        },
+        "emailType": "text"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday morning": {
+      "main": [
+        [
+          {
+            "node": "Set accounts to track",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set accounts to track": {
+      "main": [
+        [
+          {
+            "node": "Get YouTube stats",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get TikTok stats",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Instagram stats and posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get YouTube stats": {
+      "main": [
+        [
+          {
+            "node": "Bring all three platforms together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get TikTok stats": {
+      "main": [
+        [
+          {
+            "node": "Bring all three platforms together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Instagram stats and posts": {
+      "main": [
+        [
+          {
+            "node": "Bring all three platforms together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Bring all three platforms together": {
+      "main": [
+        [
+          {
+            "node": "Bundle the week's numbers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle the week's numbers": {
+      "main": [
+        [
+          {
+            "node": "Write the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the report",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the report": {
+      "main": [
+        [
+          {
+            "node": "Send report to Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email the report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

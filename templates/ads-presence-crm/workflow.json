@@ -1,0 +1,280 @@
+{
+  "name": "Check if a new CRM lead runs paid ads (buying-intent signal)",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        -280
+      ],
+      "parameters": {
+        "content": "## Spot buying-intent the moment a lead comes in\nFires whenever a new contact or company is created in your CRM, checks that company's domain against Google, LinkedIn, Meta, Microsoft and Snapchat ad libraries in one actor call, and tags the lead high-intent in your CRM if they're actively running paid ads (a strong signal they have budget and are already spending on growth).\n\nPowered by the [Ads Presence Unified Lookup](https://apify.com/accountable_eel/ads-presence-unified-lookup) Apify actor.",
+        "height": 410,
+        "width": 420,
+        "color": 4
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        20
+      ],
+      "parameters": {
+        "content": "### Setup\n1. Add your Apify API token as a **Header Auth** credential on the \"Check ad presence\" node — header name `Authorization`, value `Bearer <your Apify token>`. Get a token at apify.com/account/integrations.\n2. Point the webhook at your CRM's new-contact/company automation (see the trigger note).\n3. Connect your own HubSpot account on \"Tag lead in HubSpot\" and pick the property to set (or swap in an Airtable node — see note).\n4. Activate the workflow.",
+        "height": 410,
+        "width": 420,
+        "color": 5
+      }
+    },
+    {
+      "id": "sticky-trigger",
+      "name": "Trigger: point this at your CRM",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        320
+      ],
+      "parameters": {
+        "content": "## Wire this to your CRM\nThis Webhook node gives you a URL. Point your CRM's new-lead automation at it:\n\n**HubSpot:** Automation -> Workflow -> enrollment trigger \"Contact is created\" (or \"Company is created\") -> add a Webhook action, paste this URL. HubSpot sends `{ \"properties\": { \"website\": \"...\" } }`.\n\n**Airtable:** open your base -> Automations -> trigger \"When record created\" on your Leads table -> action \"Send webhook\", paste this URL, include your domain field (e.g. `Website`) in the payload. Airtable sends whatever fields you map, e.g. `{ \"Website\": \"...\" }`.\n\nThe next node reads either shape — adjust the field name there if your CRM uses something else.",
+        "height": 300,
+        "width": 890,
+        "color": 7
+      }
+    },
+    {
+      "id": "sticky-meta",
+      "name": "Optional Meta token",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        -280
+      ],
+      "parameters": {
+        "content": "Meta Ads needs your own Meta Ad Library API access token — optional. Without it, Meta is skipped gracefully for every lead (reported as \"not checked\", never a failure, never charged). Apply at developers.facebook.com/docs/graph-api/reference/ads_archive and add it on the \"Check ad presence\" node if you have one.",
+        "height": 860,
+        "width": 330,
+        "color": 7
+      }
+    },
+    {
+      "id": "sticky-airtable-alt",
+      "name": "Airtable alternative",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        460,
+        260
+      ],
+      "parameters": {
+        "content": "## Using Airtable instead of HubSpot?\nDelete the two CRM-update nodes and replace them with Airtable \"Update record\" nodes: match on the record ID forwarded in your webhook payload, and set a `Lead Score` or `Status` field to \"High intent\" / \"Standard\" instead of a HubSpot property.",
+        "height": 540,
+        "width": 330,
+        "color": 7
+      }
+    },
+    {
+      "id": "webhook-trigger",
+      "name": "New CRM lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        480
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-crm-lead",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "get-domain",
+      "name": "Get domain from lead",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -360,
+        480
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "domain-assignment",
+              "name": "domain",
+              "type": "string",
+              "value": "={{ $json.body.properties?.website || $json.body.properties?.domain || $json.body.Website || $json.body.domain || $json.body.company || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "check-ad-presence",
+      "name": "Check ad presence",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -80,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [{{ JSON.stringify($json.domain) }}]\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "tag-high-intent",
+      "name": "Tag as high-intent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "any-ads-condition",
+              "leftValue": "={{ $json.anyAds }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "update-crm-high",
+      "name": "Tag lead in HubSpot",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [
+        500,
+        420
+      ],
+      "parameters": {
+        "resource": "contact",
+        "operation": "update",
+        "contactId": "={{ $('Get domain from lead').item.json.body.vid || $('Get domain from lead').item.json.body.objectId || '' }}",
+        "additionalFields": {
+          "customPropertiesUi": {
+            "customPropertiesValues": [
+              {
+                "property": "lead_intent_score",
+                "value": "high — running paid ads"
+              }
+            ]
+          }
+        }
+      },
+      "credentials": {
+        "hubspotAppToken": {
+          "name": "HubSpot account"
+        }
+      }
+    },
+    {
+      "id": "no-update-low",
+      "name": "Leave as standard priority",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        500,
+        660
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "New CRM lead": {
+      "main": [
+        [
+          {
+            "node": "Get domain from lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get domain from lead": {
+      "main": [
+        [
+          {
+            "node": "Check ad presence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ad presence": {
+      "main": [
+        [
+          {
+            "node": "Tag as high-intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tag as high-intent": {
+      "main": [
+        [
+          {
+            "node": "Tag lead in HubSpot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leave as standard priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

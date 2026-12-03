@@ -1,0 +1,945 @@
+{
+  "name": "Send weekly sales account digests with Apify, OpenAI, Slack and Gmail",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Send weekly sales account digests with Apify, OpenAI, Slack and Gmail\n\n**For:** sales, partnerships and competitive-intel teams tracking a named account list.\n\n### How it works\n1. Reads your accounts from a Google Sheet (a `domain` column; `company`, `owner` and `priority` are optional).\n2. Three Apify actors run once for the whole list: open roles (new and closed since last run), ads on Google, LinkedIn and Meta, and website tech stack. Last week's snapshot is read from a second tab.\n3. A Code node compares this week with last week and gives every account a 0-100 heat score.\n4. HOT accounts get an AI \"why now\" note in Slack, WATCH accounts go to a follow-up tab, quiet ones are skipped.\n5. One AI digest goes to Slack and Gmail, and this week's snapshot is saved.\n\n### Setup\n1. Create ONE **Header Auth** credential named `Apify token` (Name `Authorization`, Value `Bearer YOUR_APIFY_TOKEN`, from console.apify.com/settings/integrations).\n2. Make a Google Sheet with tabs `Accounts`, `Snapshots` and `Follow-ups` (column headers are in the notes under each Sheets node) and pick it in all four Sheets nodes.\n3. Add your OpenAI key to both model nodes, Slack to both Slack nodes and a recipient to Gmail, or delete what you do not use.\n4. Run once: week 1 saves a baseline, alerts start in week 2.\n\n### Customization\nEdit HOT, WATCH and the point weights at the top of the compare Code node. Cost is about $0.003 per account per week.\n\nMade by the actors' author.",
+        "height": 690,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Your account list\nRun it now, or every Monday at 8:00. Reads the Accounts tab and cleans it into one domain list for every lookup.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1 - your list"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Three lookups and last week\nOpen roles, ads and tech stack run once for the whole list, while last week's snapshot is read from your sheet. A failed lookup keeps last week's value.",
+        "height": 1080,
+        "width": 700,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2 - lookups"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Compare and score\nWhat changed since last week becomes a 0-100 heat score with plain reasons. This week's snapshot is saved for next Monday.",
+        "height": 1080,
+        "width": 700,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2380,
+        0
+      ],
+      "name": "Section 3 - compare and score"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Act on the heat\nHOT: the top 5 get an AI why-now note in Slack. WATCH: added to the follow-up tab. Quiet and baseline: nothing to do.",
+        "height": 1080,
+        "width": 1660,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        0
+      ],
+      "name": "Section 4 - alerts"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - Weekly digest\nEvery account rolled into one AI digest, sent to Slack and Gmail. Keep either one.",
+        "height": 720,
+        "width": 900,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        1120
+      ],
+      "name": "Section 5 - digest"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        850,
+        200
+      ],
+      "name": "Run it now"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        440
+      ],
+      "name": "Every Monday morning"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Accounts"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        320
+      ],
+      "name": "Read tracked accounts",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn the Accounts tab into ONE clean, de-duplicated domain list.\n//\n// Every Apify actor is called ONCE with the whole list (not once per row), so a\n// 100-account sheet costs one actor start per check, not 100.\nconst DOMAIN_COLUMN = 'domain';\nconst WATCHLIST_NAME = 'weekly-account-digest'; // the hiring actor remembers last week under this name\n\nconst norm = (v) => String(v ?? '')\n  .trim().toLowerCase()\n  .replace(/^https?:\\/\\//, '').replace(/^www\\./, '')\n  .replace(/[/?#].*$/, '').replace(/:\\d+$/, '');\n\nconst seen = new Set();\nconst accounts = [];\nconst byDomain = {};\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const domain = norm(j[DOMAIN_COLUMN] ?? j.Domain ?? j.website ?? j.url);\n  if (!domain || !domain.includes('.') || seen.has(domain)) continue;\n  seen.add(domain);\n  accounts.push(domain);\n  byDomain[domain] = {\n    domain,\n    company: String(j.company ?? j.Company ?? '').trim(),\n    owner: String(j.owner ?? j.Owner ?? '').trim(),\n    priority: String(j.priority ?? j.Priority ?? 'normal').trim().toLowerCase() || 'normal',\n  };\n}\n\nif (!accounts.length) {\n  throw new Error('No domains found. Add a \"domain\" column with one company website per row to the Accounts tab.');\n}\n\nreturn [{ json: { accounts: accounts.join('\\n'), count: accounts.length, byDomain, watchlistName: WATCHLIST_NAME } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        320
+      ],
+      "name": "Clean the account list"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ companies: $json.accounts.split('\\n').map(s => s.trim()).filter(s => s), deltaMode: true, deltaName: $json.watchlistName, includeJobs: false, onlyFound: false, columns: ['domain', 'companyName', 'ats', 'atsName', 'careersUrl', 'openRoles', 'byDepartment', 'remoteShare', 'newestPostingAt', 'medianPostingAgeDays', 'firstRun', 'newRolesSinceLastRun', 'closedRolesSinceLastRun', 'newRoles', 'note'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        200
+      ],
+      "name": "Check who's hiring",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ domains: $json.accounts.split('\\n').map(s => s.trim()).filter(s => s), checkGoogleAds: true, checkLinkedinAds: true, checkMetaAds: true, checkMicrosoftAds: false, checkSnapchatAds: false, onlyFound: false, columns: ['advertiserName', 'googleAdsFound', 'googleAdsCount', 'googleAdsLast30Days', 'googleAdsReason', 'linkedinAdsFound', 'linkedinAdsCount', 'linkedinAdsReason', 'metaAdsFound', 'metaAdsCount', 'metaAdsReason', 'anyAds', 'platformsActive'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        420
+      ],
+      "name": "Check who's running ads",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tech-stack-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ websites: $json.accounts.split('\\n').map(s => s.trim()).filter(s => s), expandRows: false, onlyFound: false, columns: ['detectedCount', 'detected', 'server', 'poweredBy', 'generatorMetaTag'] }) }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1710,
+        640
+      ],
+      "name": "Check their tech stack",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Snapshots"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1710,
+        860
+      ],
+      "name": "Read last week's snapshot",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 4
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2100,
+        510
+      ],
+      "name": "Bring the four reads together"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compare this week with last week and give every account a 0-100 heat score.\n//\n// Edit the numbers below to change what counts as hot. Nothing here calls an AI:\n// the score is plain arithmetic you can read, and the AI only writes the words.\nconst HOT = 50;    // heat at or above this = HOT (Slack alert)\nconst WATCH = 15;  // heat at or above this = WATCH (follow-up list)\nconst W = {\n  newRole: 3, newRoleCap: 30,       // points per new open role since last week\n  salesHiring: 10,                  // new roles whose titles mention marketing / sales / growth\n  adsStarted: 25, adsStartedCap: 40,// a platform that was not advertising last week and is now\n  adsStopped: 15, adsStoppedCap: 30,// a platform that stopped (only if it was actually checked)\n  adsJump: 10,                      // ad-library count up 25%+ and at least 10 ads\n  tech1: 10, tech3: 20,             // technology added or removed (1+ / 3+ changes)\n  highPriority: 10,                 // bonus for rows marked priority = high (only if something moved)\n};\n\nconst norm = (v) => String(v ?? '').trim().toLowerCase()\n  .replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/[/?#].*$/, '');\nconst num = (v) => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? 0 : Number(v);\nconst list = (v) => Array.isArray(v) ? v.map(String) : String(v ?? '').split('|').map((s) => s.trim()).filter(Boolean);\nconst uniq = (a) => [...new Set(a)].sort();\n\nconst accounts = $('Clean the account list').first().json.byDomain;\nconst hiring = {}, ads = {}, tech = {}, prev = {};\n\n// The four reads arrive in one list; tell them apart by the fields they carry.\nfor (const item of $input.all()) {\n  const r = item.json;\n  if (!r || typeof r !== 'object') continue;\n  if (r.snapshotAt !== undefined) { prev[norm(r.domain)] = r; continue; }               // last week's saved row\n  if ('googleAdsFound' in r || 'linkedinAdsFound' in r || 'platformsActive' in r) { ads[norm(r.query)] = r; continue; }\n  if ('detected' in r || 'detectedCount' in r) { tech[norm(r.query)] = r; continue; }\n  if ('openRoles' in r || 'ats' in r || 'careersUrl' in r) { hiring[norm(r.domain ?? r.query)] = r; }\n}\n\nconst today = new Date().toISOString().slice(0, 10);\nconst out = [];\n\nfor (const domain of Object.keys(accounts)) {\n  const acc = accounts[domain];\n  const h = hiring[domain] || {}, a = ads[domain] || {}, t = tech[domain] || {}, p = prev[domain];\n  const baseline = !p;                       // first week for this account: nothing to compare with\n\n  // ---- hiring (the actor keeps its own watchlist, so its delta is the real one)\n  const hiringKnown = !!h.ats;\n  const openRoles = hiringKnown ? num(h.openRoles) : null;\n  const prevRoles = p && p.openRoles !== '' && p.openRoles !== undefined ? num(p.openRoles) : null;\n  let newRoles = null;\n  if (hiringKnown && h.firstRun === false && h.newRolesSinceLastRun != null) newRoles = num(h.newRolesSinceLastRun);\n  else if (hiringKnown && p && prevRoles !== null) newRoles = Math.max(0, openRoles - prevRoles);\n  const newTitles = JSON.stringify(h.newRoles || []);\n  const salesHiring = newRoles > 0 && /marketing|growth|demand|sales|revenue|partnership/i.test(newTitles);\n\n  // ---- ads (library counts, not money). \"Not checked\" is never \"no ads\".\n  const adsOk = Object.keys(a).length > 0 && a.found !== false;\n  // A platform counts as checked unless its reason says the check did not run (missing token, blocked, error...).\n  const NOT_RUN = /token|credential|not (checked|supplied|configured)|skipped|disabled|unavailable|blocked|rate.?limit|error|failed|time.?out/i;\n  const checked = (x) => adsOk && (a[x + 'AdsFound'] === true || !NOT_RUN.test(String(a[x + 'AdsReason'] || '')));\n  const platforms = adsOk ? ['google', 'linkedin', 'meta'].filter((x) => a[x + 'AdsFound'] === true) : [];\n  const prevPlatforms = p ? list(p.platforms) : [];\n  const started = p && adsOk ? platforms.filter((x) => !prevPlatforms.includes(x)) : [];\n  const stopped = p && adsOk ? prevPlatforms.filter((x) => !platforms.includes(x) && checked(x)) : [];\n  const googleAds = num(a.googleAdsCount), linkedinAds = num(a.linkedinAdsCount), metaAds = num(a.metaAdsCount);\n  const prevAds = p ? num(p.googleAds) + num(p.linkedinAds) : 0;\n  const nowAds = googleAds + linkedinAds;\n  const adsJump = !!p && adsOk && prevAds > 0 && nowAds - prevAds >= 10 && (nowAds - prevAds) / prevAds >= 0.25;\n\n  // ---- tech stack\n  const techNames = uniq((Array.isArray(t.detected) ? t.detected : [])\n    .map((x) => (typeof x === 'string' ? x : (x.name || x.technology || x.app || ''))).filter(Boolean));\n  const prevTech = p ? list(p.techs) : [];\n  const techOk = techNames.length > 0 && prevTech.length > 0;\n  const techAdded = techOk ? techNames.filter((x) => !prevTech.includes(x)) : [];\n  const techRemoved = techOk ? prevTech.filter((x) => !techNames.includes(x)) : [];\n\n  // ---- score + the human-readable reasons\n  let heat = 0;\n  const signals = [];\n  if (newRoles > 0) { heat += Math.min(W.newRoleCap, newRoles * W.newRole); signals.push(newRoles + ' new open role' + (newRoles > 1 ? 's' : '') + ' since last week'); }\n  if (salesHiring) { heat += W.salesHiring; signals.push('new roles in marketing / sales / growth'); }\n  if (started.length) { heat += Math.min(W.adsStartedCap, started.length * W.adsStarted); signals.push('now shows ads on ' + started.join(', ') + ' (not last week)'); }\n  if (stopped.length) { heat += Math.min(W.adsStoppedCap, stopped.length * W.adsStopped); signals.push('no longer shows ads on ' + stopped.join(', ')); }\n  if (adsJump) { heat += W.adsJump; signals.push('ad-library count up from ' + prevAds + ' to ' + nowAds); }\n  const techMoves = techAdded.length + techRemoved.length;\n  if (techMoves) {\n    heat += techMoves >= 3 ? W.tech3 : W.tech1;\n    signals.push('site technology changed' + (techAdded.length ? ': added ' + techAdded.slice(0, 4).join(', ') : '') + (techRemoved.length ? ' removed ' + techRemoved.slice(0, 4).join(', ') : ''));\n  }\n  if (heat > 0 && acc.priority === 'high') heat += W.highPriority;\n  heat = Math.min(100, heat);\n  const heatTier = baseline ? 'baseline' : heat >= HOT ? 'hot' : heat >= WATCH ? 'watch' : 'quiet';\n\n  // ---- what we save for next week. If a lookup failed, keep last week's value\n  //      so a flaky run is not read as \"ads stopped\" next Monday.\n  const savePlatforms = adsOk ? platforms.concat(prevPlatforms.filter((x) => !checked(x) && !platforms.includes(x))) : prevPlatforms;\n  out.push({\n    json: {\n      domain,\n      company: acc.company || h.companyName || a.advertiserName || domain,\n      owner: acc.owner,\n      priority: acc.priority,\n      heat,\n      heatTier,\n      signals,\n      signalsText: signals.length ? signals.join('; ') : (baseline ? 'baseline saved - changes show from next week' : 'no change'),\n      openRoles,\n      newRoles,\n      hiringStatus: hiringKnown ? 'job board found' : 'no public job board found',\n      platforms: platforms.join(', ') || (adsOk ? 'none seen' : 'not checked'),\n      googleAds, linkedinAds, metaAds,\n      techCount: techNames.length,\n      techAdded, techRemoved,\n      snapshot: {\n        domain,\n        company: acc.company || h.companyName || a.advertiserName || domain,\n        week: today,\n        openRoles: openRoles === null ? (p ? p.openRoles : '') : openRoles,\n        platforms: savePlatforms.join('|'),\n        googleAds: adsOk ? googleAds : (p ? num(p.googleAds) : 0),\n        linkedinAds: adsOk ? linkedinAds : (p ? num(p.linkedinAds) : 0),\n        metaAds: adsOk ? metaAds : (p ? num(p.metaAds) : 0),\n        techs: (techNames.length ? techNames : prevTech).join('|'),\n        snapshotAt: new Date().toISOString(),\n      },\n    },\n  });\n}\n\nout.sort((x, y) => y.json.heat - x.json.heat);\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2450,
+        510
+      ],
+      "name": "Compare with last week and score"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Snapshots"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ $json.snapshot.domain }}",
+            "company": "={{ $json.snapshot.company }}",
+            "week": "={{ $json.snapshot.week }}",
+            "openRoles": "={{ $json.snapshot.openRoles }}",
+            "platforms": "={{ $json.snapshot.platforms }}",
+            "googleAds": "={{ $json.snapshot.googleAds }}",
+            "linkedinAds": "={{ $json.snapshot.linkedinAds }}",
+            "metaAds": "={{ $json.snapshot.metaAds }}",
+            "techs": "={{ $json.snapshot.techs }}",
+            "snapshotAt": "={{ $json.snapshot.snapshotAt }}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2750,
+        760
+      ],
+      "name": "Save this week's snapshot",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "outputKey": "HOT",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-hot",
+                    "leftValue": "={{ $json.heatTier }}",
+                    "rightValue": "hot",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "WATCH",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-watch",
+                    "leftValue": "={{ $json.heatTier }}",
+                    "rightValue": "watch",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Quiet or baseline"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        3190,
+        510
+      ],
+      "name": "Route by heat"
+    },
+    {
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [
+            {
+              "fieldName": "heat",
+              "order": "descending"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [
+        3470,
+        200
+      ],
+      "name": "Sort by heat"
+    },
+    {
+      "parameters": {
+        "maxItems": 5
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        3750,
+        200
+      ],
+      "name": "Top 5 hottest"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ company: $json.company, domain: $json.domain, heat: $json.heat, signals: $json.signals, openRoles: $json.openRoles, newRoles: $json.newRoles, hiringStatus: $json.hiringStatus, platforms: $json.platforms, techAdded: $json.techAdded, techRemoved: $json.techRemoved }) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You write a two-sentence note for the person who owns a sales account, telling them why this account is worth a look this week. You get ONE JSON object about ONE account. Every fact in it comes from public signals (open roles, which ad libraries show ads, website technology) compared with last week's saved snapshot by a Code node.\n\nRules:\n- Use ONLY facts in the object, mainly `signals`. Never invent numbers, names, tools or reasons.\n- Ad-library counts are NOT money. Never write \"spend\", \"budget\" or a currency amount. Write \"now shows LinkedIn ads\", not \"increased spend\".\n- `hiringStatus` \"no public job board found\" means UNKNOWN. Never write \"not hiring\".\n- Sentence 1: what changed, with the numbers from `signals`. Sentence 2: one concrete angle the owner could open a conversation with.\n- Plain text. No emoji, no markdown, no greeting. Under 55 words."
+            }
+          ]
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        4030,
+        200
+      ],
+      "name": "Write the why-now note"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        4030,
+        440
+      ],
+      "name": "OpenAI model for the note",
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The AI node returns only { text }. Put each note back on its account (same order).\nconst accounts = $('Top 5 hottest').all();\nreturn $input.all().map((item, i) => ({\n  json: { ...accounts[i].json, note: String(item.json.text ?? '').trim() },\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4310,
+        200
+      ],
+      "name": "Attach the note"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=:fire: *{{ $json.company }}* ({{ $json.domain }}) - heat {{ $json.heat }}/100{{ $json.owner ? ' - owner: ' + $json.owner : '' }}\n*What moved:* {{ $json.signalsText }}\n>{{ ($json.note || '(no note - add your model credential)').replace(/\\n/g, ' ') }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4590,
+        200
+      ],
+      "name": "Slack: hot account alert",
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Follow-ups"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "week": "={{ $json.snapshot.week }}",
+            "domain": "={{ $json.domain }}",
+            "company": "={{ $json.company }}",
+            "owner": "={{ $json.owner }}",
+            "heat": "={{ $json.heat }}",
+            "signals": "={{ $json.signalsText }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3470,
+        560
+      ],
+      "name": "Add to follow-up list",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3470,
+        800
+      ],
+      "name": "Quiet or baseline - no action"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "accounts",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        3190,
+        1440
+      ],
+      "name": "Bundle the week for the digest"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Accounts this week:\n\n{{ JSON.stringify($json.accounts.map(a => ({ company: a.company, domain: a.domain, owner: a.owner, heatTier: a.heatTier, heat: a.heat, signals: a.signals, openRoles: a.openRoles, newRoles: a.newRoles, hiring: a.hiringStatus, platforms: a.platforms, techAdded: a.techAdded, techRemoved: a.techRemoved }))) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You write ONE short weekly digest for a sales, partnerships or competitive-intel team about the accounts they track. You get a JSON list; each entry is one account that a Code node already compared with last week and scored.\n\nFields: `heatTier` (hot, watch, quiet or baseline), `heat` (0-100), `signals` (the changes found, in words), `openRoles`, `newRoles`, `hiring` (job board found, or \"no public job board found\"), `platforms` (ad libraries showing ads), `techAdded`, `techRemoved`, `owner`.\n\nRules:\n- Say a thing changed ONLY if it is listed in `signals`. Never invent a change, a number or a reason.\n- Ad-library counts are NOT money. Never write \"spend\", \"budget\" or a currency amount.\n- `hiring` \"no public job board found\" means UNKNOWN. Never write \"not hiring\" or \"0 roles\".\n- `platforms` \"not checked\" means the check did not run. It does not mean \"no ads\".\n- If EVERY entry is `baseline`, say this is the first run, that the snapshot is saved and that changes show from next week. Then list each account's current open roles and ad platforms in one line each.\n\nStructure, plain text with no markdown tables:\n1. One headline sentence with the counts: how many hot, watch and quiet accounts.\n2. HOT: one line per hot account (name, owner if given, what moved).\n3. WATCH: one line per watch account.\n4. Quiet: one line naming how many were quiet. Do not list them.\n5. Last line: \"Worth a look first:\" plus the single best account and why.\nUnder 220 words."
+            }
+          ]
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        3470,
+        1440
+      ],
+      "name": "Write the weekly digest"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3470,
+        1660
+      ],
+      "name": "OpenAI model for the digest",
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*Weekly account digest - {{ $now.format('d LLL yyyy') }}*\n\n{{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        3790,
+        1340
+      ],
+      "name": "Slack: weekly digest",
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "",
+        "subject": "=Weekly account digest - {{ $now.format('d LLL yyyy') }}",
+        "message": "={{ $json.text }}",
+        "emailType": "text",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3790,
+        1580
+      ],
+      "name": "Email the digest",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run it now": {
+      "main": [
+        [
+          {
+            "node": "Read tracked accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday morning": {
+      "main": [
+        [
+          {
+            "node": "Read tracked accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read tracked accounts": {
+      "main": [
+        [
+          {
+            "node": "Clean the account list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean the account list": {
+      "main": [
+        [
+          {
+            "node": "Check who's hiring",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check who's running ads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check their tech stack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Read last week's snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check who's hiring": {
+      "main": [
+        [
+          {
+            "node": "Bring the four reads together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check who's running ads": {
+      "main": [
+        [
+          {
+            "node": "Bring the four reads together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Check their tech stack": {
+      "main": [
+        [
+          {
+            "node": "Bring the four reads together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Read last week's snapshot": {
+      "main": [
+        [
+          {
+            "node": "Bring the four reads together",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Bring the four reads together": {
+      "main": [
+        [
+          {
+            "node": "Compare with last week and score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with last week and score": {
+      "main": [
+        [
+          {
+            "node": "Save this week's snapshot",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route by heat",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Bundle the week for the digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by heat": {
+      "main": [
+        [
+          {
+            "node": "Sort by heat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to follow-up list",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quiet or baseline - no action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort by heat": {
+      "main": [
+        [
+          {
+            "node": "Top 5 hottest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Top 5 hottest": {
+      "main": [
+        [
+          {
+            "node": "Write the why-now note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI model for the note": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the why-now note",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the why-now note": {
+      "main": [
+        [
+          {
+            "node": "Attach the note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach the note": {
+      "main": [
+        [
+          {
+            "node": "Slack: hot account alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle the week for the digest": {
+      "main": [
+        [
+          {
+            "node": "Write the weekly digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI model for the digest": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the weekly digest",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the weekly digest": {
+      "main": [
+        [
+          {
+            "node": "Slack: weekly digest",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email the digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

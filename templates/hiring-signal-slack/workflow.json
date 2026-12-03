@@ -1,0 +1,260 @@
+{
+  "name": "Get a Slack alert when a target company posts new jobs",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        -260
+      ],
+      "parameters": {
+        "content": "## New job alerts in Slack\nWatches a list of companies' career pages (Greenhouse, Lever, Workday, Ashby and more) and posts to Slack whenever one of them opens a new role.\n\nPowered by the [Company Hiring Signals](https://apify.com/accountable_eel/company-hiring-signal) Apify actor.",
+        "height": 410,
+        "width": 340
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        40
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on the \"Check for new job posts\" node (name: `Authorization`, value: `Bearer YOUR_APIFY_TOKEN`).\n2. Edit \"Set target companies\" below with the companies you want to watch.\n3. Add your Slack credential on the \"Alert Slack\" node and pick a channel.\n4. Activate the workflow.",
+        "height": 300,
+        "width": 330
+      }
+    },
+    {
+      "id": "sticky-companies",
+      "name": "Companies note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        -260
+      ],
+      "parameters": {
+        "content": "## Add the companies you're tracking here\nOne per line: a domain (`stripe.com`) or a careers/job-board URL. Each run only alerts on roles that are new since the previous run.",
+        "height": 400,
+        "width": 810
+      }
+    },
+    {
+      "id": "sticky-slack",
+      "name": "Slack note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        620,
+        -260
+      ],
+      "parameters": {
+        "content": "## Slack: pick your channel\nSelect the Slack channel to post new-job alerts into on the \"Alert Slack\" node.",
+        "height": 400,
+        "width": 330
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -280,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-companies",
+      "name": "Set target companies",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -60,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1b1c1d1-0001-4000-8000-000000000001",
+              "name": "companies",
+              "type": "string",
+              "value": "stripe.com\nfigma.com\nnotion.so"
+            },
+            {
+              "id": "a1b1c1d1-0001-4000-8000-000000000002",
+              "name": "deltaName",
+              "type": "string",
+              "value": "hiring-signal-slack-watchlist"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-hiring-signal",
+      "name": "Check for new job posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        180,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": {{ JSON.stringify($json.companies.split('\\n').map(s => s.trim()).filter(Boolean)) }},\n  \"includeJobs\": true,\n  \"deltaMode\": true,\n  \"deltaName\": \"{{$json.deltaName}}\",\n  \"onlyFound\": true,\n  \"columns\": [\"rowType\",\"domain\",\"companyName\",\"jobTitle\",\"jobLocation\",\"jobRemote\",\"jobPostedAt\",\"jobUrl\",\"isNewRole\"]\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "filter-new",
+      "name": "Only new postings",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-rowtype",
+              "leftValue": "={{$json.rowType}}",
+              "rightValue": "job",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-isnew",
+              "leftValue": "={{$json.isNewRole}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "slack-alert",
+      "name": "Alert Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": ""
+        },
+        "text": "=🆕 *{{$json.companyName}}* is hiring: {{$json.jobTitle}}\n📍 {{$json.jobLocation}}\n🔗 {{$json.jobUrl}}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      },
+      "webhookId": "a4306d87-2628-4fef-ab76-4eb242984302"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set target companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set target companies": {
+      "main": [
+        [
+          {
+            "node": "Check for new job posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check for new job posts": {
+      "main": [
+        [
+          {
+            "node": "Only new postings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only new postings": {
+      "main": [
+        [
+          {
+            "node": "Alert Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

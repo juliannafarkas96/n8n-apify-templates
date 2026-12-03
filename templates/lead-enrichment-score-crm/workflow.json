@@ -1,0 +1,576 @@
+{
+  "name": "Enrich and score a list of company domains, then push qualified leads to your CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Score a list of company domains, then push the good ones to your CRM\n\nFor sales and RevOps teams with a list of target domains.\n\n### How it works\n1. Reads company domains from a Google Sheet (a `domain` column).\n2. Three Apify actors answer for every domain: company data (registry, DNS, tech stack), hiring signals and ads presence. A miss is free.\n3. A Code node adds the answers into a 0-4 lead score. No AI key is needed.\n4. Leads at or above the threshold create a HubSpot or Airtable record. The rest go to a \"watch later\" tab.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on the three actor nodes.\n2. Add your Google Sheets credential to \"Read domains\" and \"Log the rest to watch later\".\n3. Keep HubSpot or Airtable and delete the other, or every lead is written twice. HubSpot needs the custom company properties `lead_score`, `lead_signals`, `open_roles`, `ad_platforms` and `tech_stack`. Airtable needs matching fields.\n4. Press Test workflow, then swap the manual trigger for a schedule.\n\n### Customization\nChange `const THRESHOLD = 2` on line 1 of \"Score the lead\" (0-4). Keep \"Hide rows with no result\" off, because answers are paired by row. A fully enriched domain costs about $0.05. Add a Meta token to switch Meta ads on.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Your domains\nReads the `domain` column of your sheet. A `https://` prefix is fine, and everything else in the sheet is ignored.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Three signals per domain\nCompany data, open roles and ad platforms. A miss is free but must still return a row, because the answers are paired by position.",
+        "height": 870,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Score and route\nAdds the signals into a 0-4 score. At or above the threshold goes to the CRM, and the rest to a watch-later tab.",
+        "height": 870,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2240,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "id": "manual-trigger",
+      "name": "When you click Test workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "read-domains",
+      "name": "Read domains",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "pick-domain",
+      "name": "Pick the domain column",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b2c3d4e5-0001-4000-8000-000000000001",
+              "name": "domain",
+              "type": "string",
+              "value": "={{ $json.domain }}"
+            }
+          ]
+        },
+        "includeOtherFields": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "http-enrich",
+      "name": "Enrich the domain",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1710,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-domain-enrichment/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [\"{{ $json.domain }}\"],\n  \"columns\": [\"registration\", \"dns\", \"techStack\", \"shopify\"]\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-hiring",
+      "name": "Find hiring signals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1710,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": [\"{{ $json.domain }}\"],\n  \"columns\": [\"rowType\", \"domain\", \"companyName\", \"ats\", \"atsName\", \"careersUrl\", \"openRoles\", \"byDepartment\", \"newestPostingAt\", \"note\"]\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-ads",
+      "name": "Check ad presence",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1710,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [\"{{ $json.domain }}\"],\n  \"metaAccessToken\": \"\",\n  \"columns\": [\"advertiserName\", \"googleAdsFound\", \"linkedinAdsFound\", \"metaAdsFound\", \"microsoftAdsFound\", \"snapchatAdsFound\", \"anyAds\", \"platformsActive\"]\n}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "merge-signals",
+      "name": "Wait for all three",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1990,
+        440
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "numberInputs": 3,
+        "options": {}
+      }
+    },
+    {
+      "id": "score-lead",
+      "name": "Score the lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2310,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Turn three actor results into ONE lead score.\n//\n// Each actor is called once per domain and returns exactly one row per domain,\n// in the same order as the domains went in. So we pair them by position.\n// Keep \"Hide rows with no result\" (onlyFound) OFF in all three HTTP nodes,\n// otherwise a miss drops a row and the positions no longer line up.\n\n// ---- ADJUST YOUR THRESHOLD HERE (0-4) ----\nconst THRESHOLD = 2;\n\nconst domains = $('Pick the domain column').all();\nconst enrich  = $('Enrich the domain').all();\nconst hiring  = $('Find hiring signals').all();\nconst ads     = $('Check ad presence').all();\n\nconst out = [];\n\nfor (let i = 0; i < domains.length; i++) {\n  const domain = domains[i].json.domain;\n  const e = enrich[i] ? enrich[i].json : {};\n  const h = hiring[i] ? hiring[i].json : {};\n  const a = ads[i]    ? ads[i].json    : {};\n\n  // Signal 1 - is the company hiring? (company-hiring-signal)\n  const openRoles  = Number(h.openRoles || 0);\n  const isHiring   = openRoles > 0;\n\n  // Signal 2 - is it running ads anywhere? (ads-presence-unified-lookup)\n  const platforms  = Array.isArray(a.platformsActive) ? a.platformsActive : [];\n  const runningAds = a.anyAds === true || platforms.length > 0;\n\n  // Signal 3 - did we detect a tech stack / a Shopify storefront? (company-domain-enrichment)\n  const techNames  = (e.techStack && Array.isArray(e.techStack.detected))\n    ? e.techStack.detected.map(t => t.name) : [];\n  const isShopify  = Boolean(e.shopify && e.shopify.isShopify);\n  const techFound  = techNames.length > 0 || isShopify;\n\n  // Signal 4 - did the domain match a registry / DNS record? (company-domain-enrichment)\n  const found      = Array.isArray(e.sourcesFound) ? e.sourcesFound : [];\n  const registry   = found.includes('registration') || found.includes('dns');\n\n  const score = (isHiring ? 1 : 0) + (runningAds ? 1 : 0)\n              + (techFound ? 1 : 0) + (registry ? 1 : 0);\n\n  const signals = [\n    isHiring   ? 'hiring'   : null,\n    runningAds ? 'ads'      : null,\n    techFound  ? 'tech'     : null,\n    registry   ? 'registry' : null,\n  ].filter(Boolean);\n\n  out.push({ json: {\n    domain,\n    companyName: h.companyName || a.advertiserName || domain,\n    score,\n    threshold: THRESHOLD,\n    qualified: score >= THRESHOLD,\n    signals: signals.join(', ') || 'none',\n    isHiring,\n    openRoles,\n    ats: h.atsName || '',\n    careersUrl: h.careersUrl || '',\n    runningAds,\n    adPlatforms: platforms.join(', '),\n    techStack: techNames.join(', '),\n    isShopify,\n    registryMatch: registry,\n    emailProvider: (e.dns && e.dns.emailProvider) || '',\n    checkedAt: new Date().toISOString(),\n  }});\n}\n\nreturn out;\n"
+      }
+    },
+    {
+      "id": "if-qualified",
+      "name": "Good enough for the CRM?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2590,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "score-threshold",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": "={{ $json.threshold }}",
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "crm-hubspot",
+      "name": "Create CRM record (HubSpot)",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [
+        2870,
+        200
+      ],
+      "parameters": {
+        "resource": "company",
+        "operation": "create",
+        "name": "={{ $json.companyName }}",
+        "additionalFields": {
+          "companyDomainName": "={{ $json.domain }}",
+          "description": "={{ 'Lead score ' + $json.score + '/4 - signals: ' + $json.signals }}",
+          "customPropertiesUi": {
+            "customPropertiesValues": [
+              {
+                "property": "lead_score",
+                "value": "={{ $json.score }}"
+              },
+              {
+                "property": "lead_signals",
+                "value": "={{ $json.signals }}"
+              },
+              {
+                "property": "open_roles",
+                "value": "={{ $json.openRoles }}"
+              },
+              {
+                "property": "ad_platforms",
+                "value": "={{ $json.adPlatforms }}"
+              },
+              {
+                "property": "tech_stack",
+                "value": "={{ $json.techStack }}"
+              }
+            ]
+          }
+        }
+      },
+      "credentials": {
+        "hubspotAppToken": {
+          "name": "HubSpot account"
+        }
+      }
+    },
+    {
+      "id": "crm-airtable",
+      "name": "Create CRM record (Airtable)",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        2870,
+        440
+      ],
+      "parameters": {
+        "resource": "record",
+        "operation": "upsert",
+        "base": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ $json.domain }}",
+            "company": "={{ $json.companyName }}",
+            "score": "={{ $json.score }}",
+            "signals": "={{ $json.signals }}",
+            "openRoles": "={{ $json.openRoles }}",
+            "adPlatforms": "={{ $json.adPlatforms }}",
+            "techStack": "={{ $json.techStack }}",
+            "checkedAt": "={{ $json.checkedAt }}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "log-low",
+      "name": "Log the rest to watch later",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2870,
+        680
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Watch later"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ $json.domain }}",
+            "score": "={{ $json.score }}",
+            "signals": "={{ $json.signals }}",
+            "checkedAt": "={{ $json.checkedAt }}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [
+            {
+              "id": "domain",
+              "displayName": "domain",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "score",
+              "displayName": "score",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "signals",
+              "displayName": "signals",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "checkedAt",
+              "displayName": "checkedAt",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When you click Test workflow": {
+      "main": [
+        [
+          {
+            "node": "Read domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read domains": {
+      "main": [
+        [
+          {
+            "node": "Pick the domain column",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick the domain column": {
+      "main": [
+        [
+          {
+            "node": "Enrich the domain",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Find hiring signals",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check ad presence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich the domain": {
+      "main": [
+        [
+          {
+            "node": "Wait for all three",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find hiring signals": {
+      "main": [
+        [
+          {
+            "node": "Wait for all three",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Check ad presence": {
+      "main": [
+        [
+          {
+            "node": "Wait for all three",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Wait for all three": {
+      "main": [
+        [
+          {
+            "node": "Score the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score the lead": {
+      "main": [
+        [
+          {
+            "node": "Good enough for the CRM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Good enough for the CRM?": {
+      "main": [
+        [
+          {
+            "node": "Create CRM record (HubSpot)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create CRM record (Airtable)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log the rest to watch later",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

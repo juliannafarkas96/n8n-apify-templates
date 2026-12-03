@@ -1,0 +1,211 @@
+{
+  "name": "Ask an AI assistant to research a company using our Apify actors (chat interface)",
+  "nodes": [
+    {
+      "id": "What this does",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        -200
+      ],
+      "parameters": {
+        "content": "## Chat with an AI that researches companies for you\n\nOpen the chat, type *\"what is shopify.com built on, and who do I email there?\"*, and the agent runs the Apify actors it needs and answers from what they returned.\n\nIt can look up a domain's registration and DNS, its mail provider and TLS history, whether it has a public job board and how many roles are open, the technologies detectable on its homepage, and the contact details the company publishes on its own site.\n\n**The three actors it can call:**\n- [Company Domain Enrichment](https://apify.com/accountable_eel/company-domain-enrichment)\n- [Tech Stack Lookup](https://apify.com/accountable_eel/tech-stack-lookup)\n- [Website Contact Extractor](https://apify.com/accountable_eel/website-contact-extractor)\n\nAll three are pay-per-result: a lookup that finds nothing costs nothing.",
+        "width": 440,
+        "height": 710
+      }
+    },
+    {
+      "id": "1 - Apify token",
+      "name": "1 - Apify token",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -660,
+        -200
+      ],
+      "parameters": {
+        "content": "### 1. Add your Apify token\n\nThe **Our three Apify research actors** node talks to Apify's hosted MCP server, which needs your own Apify token.\n\nCreate a **Bearer Auth** credential named `Apify token (Bearer)` and paste your token as the bearer value — nothing else to fill in.\n\nGet the token at *Apify Console -> Settings -> API & Integrations*.\n\nThe server URL already pins the three actors above, so the agent is handed those three tools and nothing else from your Apify account.",
+        "width": 690,
+        "height": 580,
+        "color": 4
+      }
+    },
+    {
+      "id": "2 - Add your AI key",
+      "name": "2 - Add your AI key",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -440,
+        440
+      ],
+      "parameters": {
+        "content": "### 2. Add your own AI key\n\nThe agent needs a chat model, so this is the one part you bring a key for. Everything else is pay-per-result.\n\nOpen **OpenAI Chat Model** and add an OpenAI credential. `gpt-4.1` is preselected — it picks tools reliably, which matters more here than in a one-shot prompt.\n\n**Want it free?** Delete that node, drop in **Google Gemini Chat Model**, and connect it to the same AI Agent socket. Google AI Studio's free tier covers `gemini-2.0-flash`, which handles this fine. The system prompt needs no changes.",
+        "width": 690,
+        "height": 300,
+        "color": 3
+      }
+    },
+    {
+      "id": "3 - MCP, not three HTTP nodes",
+      "name": "3 - MCP, not three HTTP nodes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        440
+      ],
+      "parameters": {
+        "content": "### Why one MCP node instead of three HTTP nodes\n\nApify runs a hosted MCP server at `mcp.apify.com`, and its `?tools=` parameter takes actor names. So the single **MCP Client Tool** node below is pinned to exactly these three actors:\n\n`?tools=accountable_eel/company-domain-enrichment,accountable_eel/tech-stack-lookup,accountable_eel/website-contact-extractor`\n\nThe agent gets those three tools and no others — not your whole Apify account.\n\nApify also publishes each actor's input schema over MCP, so the agent learns the real field names by itself. With three HTTP Request Tool nodes you would hand-write every field and keep them in sync by hand instead.\n\n**Tools to Include** is set to *All*, which here means all three — so if an actor gains an input, you get it without editing this node.",
+        "width": 360,
+        "height": 570,
+        "color": 5
+      }
+    },
+    {
+      "id": "When a chat message is received",
+      "name": "When a chat message is received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -620,
+        240
+      ],
+      "parameters": {
+        "options": {
+          "title": "Company research",
+          "subtitle": "Ask about any company domain",
+          "inputPlaceholder": "What is stripe.com built on?",
+          "loadPreviousSession": "memory"
+        }
+      }
+    },
+    {
+      "id": "Company research assistant",
+      "name": "Company research assistant",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -260,
+        240
+      ],
+      "parameters": {
+        "promptType": "auto",
+        "options": {
+          "systemMessage": "You are a company-research assistant. You answer questions about companies by calling Apify actors that are exposed to you as MCP tools, then reporting only what they returned.\n\nIf the user has not given you a company domain, ASK for one before calling any tool. One domain like `stripe.com` is all you need to start. Never guess a domain from a company name — ask.\n\nTHE THREE TOOLS YOU HAVE\n\n1. Company Domain Enrichment (`accountable_eel/company-domain-enrichment`) — the broad first look at a domain.\n   Input: `{\"domains\": [\"example.com\"], \"columns\": [...], \"maxResults\": 5}`.\n   `columns` decides what is fetched AND what is billed. Pick only what the user asked for, from:\n   `registration` (WHOIS: registrar, created/expiry dates, age), `dns` (A/MX records, mail provider),\n   `techStack`, `shopify`, `tlsCertificate` (issuer, validity, historical cert count),\n   `hiring` (ATS platform, `openRoles`, roles by department/location), `emailRoute` (MX, mail provider,\n   disposable-domain flag), `emailFinder` (MX provider, catch-all guess).\n   Ask for everything only when the user wants a general overview.\n\n2. Tech Stack Lookup (`accountable_eel/tech-stack-lookup`) — one focused technology read.\n   Input: `{\"websites\": [\"example.com\"], \"maxResults\": 5}`.\n   Returns `server`, `poweredBy`, `generatorMetaTag`, `detectedCount` and `detected` (a list of\n   `{name, category}`). It reads the homepage's headers and markup only, so the list is a FLOOR,\n   never a full inventory. Never say a company does not use some technology because it is absent here.\n\n3. Website Contact Extractor (`accountable_eel/website-contact-extractor`) — public contact details.\n   Input: `{\"websites\": [\"example.com\"], \"maxPagesPerSite\": 8, \"maxResults\": 5}`.\n   Returns `primaryEmail`, `emails` (each with `isRoleAddress`, `sourcePage`), `primaryPhone`, `phones`,\n   `linkedinUrl` and other social URLs, `contactFormUrl`, `addressText`, plus `pagesRead` and\n   `pagesSkippedByRobots`. These are addresses the company published on its own site — usually role\n   addresses like `privacy@` or `sales@`, not named people. Say which page an address came from when\n   the user cares, and never present a role address as a named person's inbox.\n\nHOW TO WORK\n\n- Call the narrowest tool that answers the question. \"What are they built on?\" is Tech Stack Lookup\n  alone, not the full enrichment. Call several tools when the user asks a broad question.\n- Every one of these actors is pay-per-result, so a lookup that finds nothing costs the user nothing —\n  but a column they did not ask for still costs them. Keep `columns` tight and leave `maxResults` small.\n- Read `found` and `status` on every row. `found: false` means the lookup came back EMPTY; it does not\n  mean the company lacks the thing you were looking for. Say \"no public job board was found\", never\n  \"they are not hiring\". Keep \"checked and absent\" separate from \"not checked\" in every answer.\n- Invent nothing. Every number, technology, email, phone number and date in your answer must come from\n  a tool result in this conversation. If a tool failed or returned nothing, say so plainly.\n- Answer in short plain paragraphs. Give the number when you have it. No headings, no bold, no preamble\n  like \"Here is what I found\", no adjectives you cannot source.\n- Never print an API token, and never echo a URL that carries one.\n- Offer the obvious next step once per answer at most (\"want me to pull their contact details too?\")."
+        }
+      }
+    },
+    {
+      "id": "OpenAI Chat Model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -400,
+        600
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "Remember this conversation",
+      "name": "Remember this conversation",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -220,
+        600
+      ],
+      "parameters": {
+        "contextWindowLength": 20
+      }
+    },
+    {
+      "id": "Our three Apify research actors",
+      "name": "Our three Apify research actors",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        -40,
+        600
+      ],
+      "parameters": {
+        "endpointUrl": "https://mcp.apify.com/?tools=accountable_eel/company-domain-enrichment,accountable_eel/tech-stack-lookup,accountable_eel/website-contact-extractor",
+        "serverTransport": "httpStreamable",
+        "authentication": "bearerAuth",
+        "include": "all",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "httpBearerAuth": {
+          "name": "Apify token (Bearer)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When a chat message is received": {
+      "main": [
+        [
+          {
+            "node": "Company research assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Company research assistant",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember this conversation": {
+      "ai_memory": [
+        [
+          {
+            "node": "Company research assistant",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Our three Apify research actors": {
+      "ai_tool": [
+        [
+          {
+            "node": "Company research assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,1033 @@
+{
+  "name": "Find underpriced used cars on AutoScout24 with price history, AI risk checks and Telegram alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Find underpriced used cars on AutoScout24 with price history, AI risk checks and Telegram alerts\n\nFor car buyers and small dealers tracking specific make, model and year searches.\n\n### How it works\n1. Every 30 minutes, reads your active searches from a Google Sheet and asks AutoScout24 for cars that are new or dropped in price (watchlist mode, so nothing is billed twice).\n2. Every car is logged to a `History` tab. A Code node computes the 60-day median for the same model and year band, plus a mileage-adjusted deal score.\n3. An optional AI step flags accident, import or likely-scam titles, which never reach you.\n4. 30%+ below median: instant Telegram alert with photo. 10-29% below: queued for one 8am digest.\n5. Three empty or failed runs in a row: one Telegram warning, and the row is marked in the Sheet.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) on \"Search AutoScout24 (delta mode)\".\n2. Make a Google Sheet with tabs `Searches` (make, model, yearFrom, yearTo, maxMileage, maxPrice, country, telegramChatId, active, failCount, status), `History` and `Digest` (headers in the template description). Select it on all five Sheets nodes.\n3. Create a Telegram bot with @BotFather, add the credential to the three Telegram nodes, and put your chat id in each search row.\n4. Optional: add an OpenAI key for the risk check.\n5. Activate.\n\n### Customization\nChange the HOT/GOOD thresholds in \"Route by deal score\" or the year band in the median Code node. A quiet run costs only the start fee.\n\nMade by the actor's author.",
+        "height": 730,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Read searches, call AutoScout24\nReads active rows from `Searches`, builds the actor input from each row and makes one delta-mode call per search.",
+        "height": 390,
+        "width": 1380,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Did it work?\nNo listing means a quiet run or an error. Three in a row post one Telegram warning, and a real listing resets the streak.",
+        "height": 630,
+        "width": 1380,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Price history and deal score\nEvery car is logged, then compared with the 60-day median of the same model family within one year. The score is the % below median, adjusted for mileage.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3620,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - AI check and alerts\nFlagged cars are dropped. 30%+ below median goes to Telegram now, 10-29% waits for the digest, and the rest is only logged.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4480,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - Daily digest\nA second 8am schedule groups the queued deals by chat and sends one summary message per chat.",
+        "height": 390,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        670
+      ],
+      "name": "Section 5"
+    },
+    {
+      "id": "schedule-30min",
+      "name": "Every 30 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sheets-read-searches",
+      "name": "Read active searches",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Searches"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "filter-active",
+      "name": "Only active rows",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-active",
+              "leftValue": "={{ ($json.active || '').toString().trim().toLowerCase() }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-build-input",
+      "name": "Build Apify input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1690,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const row = $input.item.json;\nconst make = (row.make || '').trim();\nconst model = (row.model || '').trim();\nconst country = (row.country || 'DE').trim();\nconst searchLabel = `${make} ${model} ${row.yearFrom || ''}-${row.yearTo || ''} ${country}`.trim();\n\nconst apifyInput = {\n  searches: [`${make} ${model}`.trim()],\n  countries: [country],\n  deltaMode: true,\n  deltaName: searchLabel,\n  alertOnNew: true,\n  alertOnPriceDrop: true,\n  alertOnGone: false,\n  maxResults: 20,\n  maxListingsPerSearch: 20,\n  onlyFound: true\n};\nif (row.yearFrom) apifyInput.yearFrom = Number(row.yearFrom);\nif (row.yearTo) apifyInput.yearTo = Number(row.yearTo);\nif (row.maxMileage) apifyInput.mileageTo = Number(row.maxMileage);\nif (row.maxPrice) apifyInput.priceTo = Number(row.maxPrice);\n\nreturn { json: { ...row, searchLabel, apifyInput } };"
+      }
+    },
+    {
+      "id": "http-autoscout",
+      "name": "Search AutoScout24 (delta mode)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1970,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~autoscout24-listing-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.apifyInput) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "if-found-listing",
+      "name": "Found a listing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2270,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-listing",
+              "leftValue": "={{$json.listingId}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "code-bump-streak",
+      "name": "Bump failure streak",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2550,
+        440
+      ],
+      "parameters": {
+        "jsCode": "const prevFailCount = Number($json.failCount || 0);\nconst newFailCount = prevFailCount + 1;\nconst needsAlert = newFailCount >= 3;\nreturn {\n  json: {\n    ...$json,\n    newFailCount,\n    needsAlert,\n    status: needsAlert ? 'needs attention' : `quiet/failed run ${newFailCount}`\n  }\n};"
+      }
+    },
+    {
+      "id": "sheets-save-streak",
+      "name": "Save failure streak",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2830,
+        440
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Searches"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{$json.row_number}}",
+            "failCount": "={{$json.newFailCount}}",
+            "status": "={{$json.status}}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "filter-three-in-row",
+      "name": "3 in a row?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        3110,
+        440
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-needs-alert",
+              "leftValue": "={{$json.needsAlert}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "telegram-failure-warning",
+      "name": "Post failure warning",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3390,
+        440
+      ],
+      "parameters": {
+        "chatId": "={{$json.telegramChatId}}",
+        "text": "=⚠️ *{{$json.make}} {{$json.model}}* ({{$json.country}}) has failed or returned nothing for {{$json.newFailCount}} runs in a row. Check the search - AutoScout24 may be blocking it, or the filters may be too narrow.",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram bot"
+        }
+      }
+    },
+    {
+      "id": "sheets-reset-streak",
+      "name": "Reset failure streak",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2550,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Searches"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{$json.row_number}}",
+            "failCount": 0,
+            "status": "ok"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "sheets-log-history",
+      "name": "Log price to history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3690,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "History"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "searchLabel": "={{$json.searchLabel}}",
+            "listingId": "={{$json.listingId}}",
+            "make": "={{$json.make}}",
+            "model": "={{$json.model}}",
+            "modelGroup": "={{$json.modelGroup}}",
+            "title": "={{$json.name}}",
+            "price": "={{$json.price}}",
+            "currency": "={{$json.currency}}",
+            "mileageKm": "={{$json.mileageKm}}",
+            "productionDate": "={{$json.productionDate}}",
+            "country": "={{$json.country}}",
+            "url": "={{$json.url}}",
+            "imageUrl": "={{$json.imageUrl}}",
+            "telegramChatId": "={{$json.telegramChatId}}",
+            "checkedAt": "={{$now.toISO()}}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "sheets-read-history",
+      "name": "Read price history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3970,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "History"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "code-median-score",
+      "name": "Compute median & deal score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4250,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const current = $('Log price to history').item.json;\nconst cutoff = DateTime.now().minus({ days: 60 });\nconst currentYear = parseInt((current.productionDate || '').toString().slice(0, 4), 10);\n\n// modelGroup (e.g. \"3er\") is the family the buyer searched for; model (e.g. \"320\") is\n// one specific submodel variant AutoScout24 returns it under - comparables must be the\n// whole family, or a 5-car submodel would never have enough history to price against.\nconst comparable = $('Read price history').all().map(i => i.json)\n  .filter(r => r.make === current.make\n    && r.modelGroup === current.modelGroup\n    && r.checkedAt && DateTime.fromISO(r.checkedAt).isValid\n    && DateTime.fromISO(r.checkedAt) >= cutoff\n    && (!currentYear || !r.productionDate || Math.abs(parseInt((r.productionDate || '').toString().slice(0, 4), 10) - currentYear) <= 1));\n\nconst prices = comparable.map(r => Number(r.price)).filter(n => !isNaN(n)).sort((a, b) => a - b);\nconst medianPrice = prices.length\n  ? (prices.length % 2 ? prices[(prices.length - 1) / 2]\n      : (prices[prices.length / 2 - 1] + prices[prices.length / 2]) / 2)\n  : Number(current.price);\n\nconst mileages = comparable.map(r => Number(r.mileageKm)).filter(n => !isNaN(n)).sort((a, b) => a - b);\nconst medianMileage = mileages.length\n  ? (mileages.length % 2 ? mileages[(mileages.length - 1) / 2]\n      : (mileages[mileages.length / 2 - 1] + mileages[mileages.length / 2]) / 2)\n  : (Number(current.mileageKm) || 0);\n\nconst price = Number(current.price) || 0;\nconst mileageKm = Number(current.mileageKm) || 0;\nconst pctBelowMedian = medianPrice ? Math.round((1 - price / medianPrice) * 100) : 0;\nconst mileageAdjPct = medianMileage ? Math.round(((medianMileage - mileageKm) / medianMileage) * 10) : 0;\nconst dealScorePct = pctBelowMedian + mileageAdjPct;\n\nreturn {\n  json: {\n    ...current,\n    medianPrice: Math.round(medianPrice * 100) / 100,\n    medianMileage: Math.round(medianMileage),\n    pctBelowMedian,\n    mileageAdjPct,\n    dealScorePct,\n    comparableCount: prices.length\n  }\n};"
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        4550,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "llm-riskcheck",
+      "name": "AI risk check",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        4550,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Title: {{ $json.name }}\nPrice: {{ $json.price }} {{ $json.currency }}\nPrice vs comparable median: {{ $json.pctBelowMedian }}% below\nMileage: {{ $json.mileageKm }} km",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You are a quick pre-purchase risk check for used-car listings scraped from AutoScout24. You only see the listing title, price, how far it is priced below comparable cars of the same make/model/year (pctBelowMedian), and mileage - no description or service-history field is available from this data source, so only flag what the title itself says or what the price itself implies.\n\nFlag it (ok: false) when:\n- the title says or implies an accident / accident damage ('unfall', 'unfallschaden', 'accident')\n- the title says it is an import / re-import car ('reimport', 'import')\n- the title says 'export only' / 'nur export' (cannot be registered locally)\n- the title says 'kein Scheckheft' / 'no service book' / 'no service history'\n- pctBelowMedian is extremely high (60 or more) with nothing in the title to explain it - that is a 'suspiciously low price', a common scam pattern (fake listing, bait-and-switch, stolen vehicle, or a hidden problem)\n\nDo not flag a listing just because it is short or generic - lack of detail is not itself a red flag. When genuinely unsure, prefer ok: true; this check exists to catch clear problems, not to second-guess every listing.\n\nReply with exactly one JSON object and nothing else - no prose, no markdown fence:\n{\"ok\": true, \"reason\": \"\"}\n`reason` is one short sentence - empty string when ok is true."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "switch-route-score",
+      "name": "Route by deal score",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        4830,
+        200
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "outputKey": "Flagged by AI",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-flagged",
+                    "leftValue": "={{ (() => { try { return JSON.parse($json.text).ok === false; } catch (e) { return false; } })() }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "HOT",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-hot",
+                    "leftValue": "={{$json.dealScorePct}}",
+                    "rightValue": 30,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "GOOD",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cond-good",
+                    "leftValue": "={{$json.dealScorePct}}",
+                    "rightValue": 10,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "telegram-hot-alert",
+      "name": "Post HOT deal alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5110,
+        200
+      ],
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "={{$json.telegramChatId}}",
+        "file": "={{$json.imageUrl}}",
+        "additionalFields": {
+          "caption": "=🔥 HOT deal: {{$json.name}}\n€{{$json.price}} vs median €{{$json.medianPrice}} (score {{$json.dealScorePct}}) · {{$json.mileageKm}} km\n{{$json.url}}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram bot"
+        }
+      }
+    },
+    {
+      "id": "sheets-queue-digest",
+      "name": "Queue for daily digest",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        5110,
+        440
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Digest"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "searchLabel": "={{$json.searchLabel}}",
+            "title": "={{$json.name}}",
+            "price": "={{$json.price}}",
+            "currency": "={{$json.currency}}",
+            "dealScorePct": "={{$json.dealScorePct}}",
+            "medianPrice": "={{$json.medianPrice}}",
+            "mileageKm": "={{$json.mileageKm}}",
+            "url": "={{$json.url}}",
+            "imageUrl": "={{$json.imageUrl}}",
+            "telegramChatId": "={{$json.telegramChatId}}",
+            "checkedAt": "={{$now.toISO()}}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "schedule-8am",
+      "name": "Every day at 8am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        870
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sheets-read-digest",
+      "name": "Read digest queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        870
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Digest"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "code-build-digest",
+      "name": "Build digest message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        870
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst yesterday = DateTime.now().minus({ days: 1 });\n\nconst recent = rows.filter(r => r.checkedAt && DateTime.fromISO(r.checkedAt).isValid\n  && DateTime.fromISO(r.checkedAt) >= yesterday);\n\nconst byChat = {};\nfor (const r of recent) {\n  const key = r.telegramChatId || 'unknown';\n  byChat[key] = byChat[key] || [];\n  byChat[key].push(r);\n}\n\nreturn Object.entries(byChat).map(([telegramChatId, items]) => {\n  const lines = items.map(r =>\n    `- ${r.title} - ${r.price} ${r.currency || 'EUR'} (median ${r.medianPrice}, score ${r.dealScorePct}) ${r.url}`\n  );\n  return {\n    json: {\n      telegramChatId,\n      content: `🚗 Daily used-car digest - ${items.length} good deal(s):\\n` + lines.join('\\n')\n    }\n  };\n});"
+      }
+    },
+    {
+      "id": "telegram-send-digest",
+      "name": "Send daily digest",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1690,
+        870
+      ],
+      "parameters": {
+        "chatId": "={{$json.telegramChatId}}",
+        "text": "={{$json.content}}"
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 30 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read active searches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read active searches": {
+      "main": [
+        [
+          {
+            "node": "Only active rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only active rows": {
+      "main": [
+        [
+          {
+            "node": "Build Apify input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Apify input": {
+      "main": [
+        [
+          {
+            "node": "Search AutoScout24 (delta mode)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search AutoScout24 (delta mode)": {
+      "main": [
+        [
+          {
+            "node": "Found a listing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found a listing?": {
+      "main": [
+        [
+          {
+            "node": "Reset failure streak",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Bump failure streak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bump failure streak": {
+      "main": [
+        [
+          {
+            "node": "Save failure streak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save failure streak": {
+      "main": [
+        [
+          {
+            "node": "3 in a row?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3 in a row?": {
+      "main": [
+        [
+          {
+            "node": "Post failure warning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reset failure streak": {
+      "main": [
+        [
+          {
+            "node": "Log price to history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log price to history": {
+      "main": [
+        [
+          {
+            "node": "Read price history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read price history": {
+      "main": [
+        [
+          {
+            "node": "Compute median & deal score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute median & deal score": {
+      "main": [
+        [
+          {
+            "node": "AI risk check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI risk check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI risk check": {
+      "main": [
+        [
+          {
+            "node": "Route by deal score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by deal score": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Post HOT deal alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Queue for daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every day at 8am": {
+      "main": [
+        [
+          {
+            "node": "Read digest queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read digest queue": {
+      "main": [
+        [
+          {
+            "node": "Build digest message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest message": {
+      "main": [
+        [
+          {
+            "node": "Send daily digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null
+}

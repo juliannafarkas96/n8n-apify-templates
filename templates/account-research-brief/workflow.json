@@ -1,0 +1,462 @@
+{
+  "name": "AI account-research brief: hiring, ads, tech stack and registry in one paragraph",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## AI account-research brief\n\nFor sales reps who want one paragraph on a company before they dial.\n\n### How it works\n1. Enter a company domain (and optionally a registry identifier) in the form.\n2. Four Apify actors run in parallel: hiring signals, ads presence, tech stack and company registry. A lookup that finds nothing costs nothing.\n3. The results are bundled and an AI agent writes a short brief covering hiring, ads, stack and registry status.\n4. The brief goes to Slack and to a Google Sheet.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on all four HTTP Request nodes.\n2. Add your OpenAI key to \"OpenAI Chat Model\", or swap in Google Gemini (free tier).\n3. Pick ONE output and delete the other. Slack needs a credential and a channel; Google Sheets needs a spreadsheet with the columns `domain`, `brief`, `date`.\n4. The registry field is optional. Leave it blank and the brief says the registry check was not run. It takes an LEI, ticker, EU VAT number or Norwegian, Finnish or French org number, never a domain.\n\n### Customization\nEdit the system prompt in \"Write the account brief\" to change what the brief focuses on.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Company in, four checks\nA form takes the domain and an optional registry ID. The four checks run in parallel, and a miss neither costs anything nor stops the run.",
+        "height": 1110,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - AI brief\nBundles the four results and asks the AI agent for a short brief. Any chat model that returns JSON works.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Pick one output\nSlack or Google Sheets. Delete the branch you don't use, or n8n will complain about the missing credential.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2240,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "id": "Enter a company domain",
+      "name": "Enter a company domain",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "formTitle": "Research an account before you call",
+        "formDescription": "Enter a company domain. You'll get back one paragraph on their hiring, ad spend, tech stack and registry status.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "domain",
+              "placeholder": "datadoghq.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "registry code",
+              "placeholder": "DDOG, IE6388047V, 923609016 - optional"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Check if they're hiring",
+      "name": "Check if they're hiring",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": [\"{{ $json.domain }}\"],\n  \"includeJobs\": true,\n  \"maxJobsPerCompany\": 5,\n  \"maxResults\": 10\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Check if they run ads",
+      "name": "Check if they run ads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": [\"{{ $json.domain }}\"],\n  \"checkGoogleAds\": true,\n  \"checkLinkedinAds\": true,\n  \"checkMetaAds\": true,\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Check their tech stack",
+      "name": "Check their tech stack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tech-stack-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"websites\": [\"{{ $json.domain }}\"],\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Check the company registry",
+      "name": "Check the company registry",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        920
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-registry-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companyCodes\": [\"{{ $json['registry code'] || $json.domain }}\"],\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Bring the four results together",
+      "name": "Bring the four results together",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1410,
+        680
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 4
+      }
+    },
+    {
+      "id": "Bundle it for the AI",
+      "name": "Bundle it for the AI",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1710,
+        200
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "research",
+        "options": {}
+      }
+    },
+    {
+      "id": "Write the account brief",
+      "name": "Write the account brief",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        1990,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Company domain: {{ $('Enter a company domain').item.json.domain }}\nRegistry identifier supplied: {{ $('Enter a company domain').item.json['registry code'] || '(none - registry check not run)' }}\n\nResearch data from the four actors:\n{{ JSON.stringify($json.research) }}",
+        "options": {
+          "systemMessage": "You are a sales research assistant. You receive raw JSON from four Apify actors about ONE company and you write a single short briefing paragraph for a salesperson who is about to call that account.\n\nThe data you get (four rows, in any order — identify each by its fields):\n\n1. Company Hiring Signals. A `rowType: \"company\"` row with `domain`, `companyName`, `ats`, `atsName`, `careersUrl`, `openRoles`, `byDepartment`, `byLocation`, `remoteShare`, `newestPostingAt`, `medianPostingAgeDays`, and possibly `rowType: \"job\"` rows with `jobTitle`, `jobDepartment`, `jobLocation`, `jobPostedAt`, `jobUrl`. If `openRoles` is null and `note` explains that no job system was found, the company's hiring is UNKNOWN — not zero. Say \"no public job board found\", never \"they are not hiring\".\n\n2. Ad presence. `advertiserName`, then per platform `googleAdsFound` / `googleAdsCount` / `googleAdsLast30Days` / `googleAdsReason`, and the same shape for `linkedinAds*`, `metaAds*`, `microsoftAds*`, `snapchatAds*`, plus `anyAds`, `platformsActive`, `sampleAdUrls`. Read the `*Reason` fields carefully: a `false` with a reason like \"No Meta Ad Library API access token supplied\" means NOT CHECKED, not \"no ads\". Only call a platform ad-free when it was actually checked and came back empty. `googleAdsCount` is a lifetime creative count and `googleAdsLast30Days` is recent activity — prefer the recent number when describing current spend, and do not present either as a currency amount.\n\n3. Tech stack. `server`, `poweredBy`, `generatorMetaTag`, `detectedCount`, and `detected` (a list of `{name, category}`). This is what was detectable from the homepage's headers and markup only, so it is a floor, not a full inventory. Never claim a company does NOT use something just because it is absent here.\n\n4. Registry status. `query`, `found`, `sourcesFound`, `sourcesTried`, and one object per registry that matched — `lei`, `secEdgar` (`cik`, `name`, `tickers`, `sicDescription`, `stateOfIncorporation`), `noRegistry`, `fiRegistry`, `euVat`, `frRegistry` — each with a legal name, status and jurisdiction. If `found` is false, the identifier supplied did not match any registry's format; that means UNVERIFIED, not \"not a real company\". This actor is shape-routed: it needs an LEI, a stock ticker, a VAT number or a national org number. If the caller supplied only a domain, a miss here is expected and you must say the registry check was not run rather than implying anything about the company.\n\nYour job: write ONE paragraph of 3 to 5 sentences covering, in this order:\n- Is the company hiring or growing? Use a concrete number or a named role if you have one.\n- Do they run paid ads, and on which platforms?\n- What is notable in their tech stack? Name specific technologies, not categories.\n- Is their registry/VAT status clean and verified?\n\nWrite it for a salesperson reading it 30 seconds before dialling. Plain declarative sentences. No bullet points, no headings, no bold, no preamble like \"Here is the brief\". No flattery, no adjectives you cannot source (\"impressive\", \"rapidly growing\"). If a fact would help the caller, give the number; if you do not have it, leave it out rather than hedging at length.\n\nHARD RULES\n- Invent NOTHING. Every number, role, technology, platform and legal name must trace back to the JSON you were given.\n- Distinguish \"checked and absent\" from \"not checked\" every single time. This is the most common way this brief misleads a caller.\n- Never output a token, API key or raw URL containing one.\n- Reply with ONE JSON object and nothing else — no prose outside it, no markdown fence:\n{\"domain\": \"\", \"companyName\": \"\", \"brief\": \"\", \"hiringKnown\": false, \"adsPlatforms\": [], \"techHighlights\": [], \"registryVerified\": false, \"notChecked\": []}\nPut the paragraph in \"brief\". List in \"notChecked\" every signal that was not actually verified (e.g. \"Meta ads - no token\", \"hiring - no job board found\", \"registry - no identifier supplied\") so the caller knows the gaps."
+        }
+      }
+    },
+    {
+      "id": "OpenAI Chat Model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1990,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "Post the brief to Slack",
+      "name": "Post the brief to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2310,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*Account brief - {{ JSON.parse($json.output).companyName || JSON.parse($json.output).domain }}*\n{{ JSON.parse($json.output).brief }}\n\n{{ (JSON.parse($json.output).adsPlatforms || []).length ? '*Ads:* ' + JSON.parse($json.output).adsPlatforms.join(', ') : '' }}\n{{ (JSON.parse($json.output).techHighlights || []).length ? '*Stack:* ' + JSON.parse($json.output).techHighlights.join(', ') : '' }}\n{{ JSON.parse($json.output).registryVerified ? '*Registry:* verified' : '' }}\n{{ (JSON.parse($json.output).notChecked || []).length ? '_Not checked: ' + JSON.parse($json.output).notChecked.join('; ') + '_' : '' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "id": "Add the brief to Google Sheets",
+      "name": "Add the brief to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2310,
+        440
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ JSON.parse($json.output).domain }}",
+            "brief": "={{ JSON.parse($json.output).brief }}",
+            "date": "={{ $now.format('yyyy-LL-dd') }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Enter a company domain": {
+      "main": [
+        [
+          {
+            "node": "Check if they're hiring",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check if they run ads",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check their tech stack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check the company registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if they're hiring": {
+      "main": [
+        [
+          {
+            "node": "Bring the four results together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if they run ads": {
+      "main": [
+        [
+          {
+            "node": "Bring the four results together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Check their tech stack": {
+      "main": [
+        [
+          {
+            "node": "Bring the four results together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Check the company registry": {
+      "main": [
+        [
+          {
+            "node": "Bring the four results together",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Bring the four results together": {
+      "main": [
+        [
+          {
+            "node": "Bundle it for the AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle it for the AI": {
+      "main": [
+        [
+          {
+            "node": "Write the account brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the account brief",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the account brief": {
+      "main": [
+        [
+          {
+            "node": "Post the brief to Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Add the brief to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

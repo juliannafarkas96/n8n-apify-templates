@@ -1,0 +1,889 @@
+{
+  "name": "Cross-platform creator vetting and scoring CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Cross-platform creator vetting and scoring\n\nFor brands and agencies deciding whether to book an influencer.\n\n### How it works\n1. Reads your creator roster from Airtable (one row per creator, one handle per platform).\n2. Four Apify actors look up TikTok, X, YouTube and Instagram, one batched call each. No logins, and you pay only for handles found.\n3. A Code node computes total reach, engagement where the data allows, weekly growth and red flags, then a fixed 0-100 score.\n4. An AI writes a fit summary against your brand brief, using only the computed numbers.\n5. Scores go back onto the Airtable row. Slack pings you when a creator grows faster than your threshold.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on the four HTTP Request nodes.\n2. In Airtable add the columns `name`, `tiktok`, `x`, `youtube`, `instagram`, plus the write-back columns listed in the template description. Add your Airtable credential to both Airtable nodes.\n3. Write your brief in \"Brand brief\" and set `growthAlertPct` and `postsPerCreator`.\n4. Add your OpenAI key (or swap in Gemini) and pick the Slack channel.\n5. Activate. It runs Mondays at 07:00, and the first run is the baseline.\n\n### Customization\nInstagram posts dominate the cost at $0.014 each, so lower `postsPerCreator` to save. About $9.75 a month for 25 creators checked weekly.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Roster in\nSets your brand brief, reads every Airtable row, and builds one batched handle list per platform instead of one actor run per creator.",
+        "height": 630,
+        "width": 1380,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Four platforms in parallel\nTikTok, X, YouTube and Instagram. Handles are normalised, and each node continues on error so one unreachable platform never kills the run.",
+        "height": 1110,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Score and data limits\nFixed formula: reach 40, engagement 40, breadth 20, minus 10 per red flag. Only Instagram has real per-post engagement, reach double-counts shared followers, and growth needs two runs.",
+        "height": 393,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2800,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - AI fit summary\nOne creator at a time. The AI gets the computed numbers and your brief, and may not recompute or invent any figure.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3400,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - Write back and alert\nScores and this run's numbers go onto the Airtable row (matched on `name`), which also feeds next week's growth. Slack fires only above `growthAlertPct`.",
+        "height": 390,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4260,
+        0
+      ],
+      "name": "Section 5"
+    },
+    {
+      "id": "trig-cron",
+      "name": "Every Monday 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "trig-manual",
+      "name": "Or run it now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        850,
+        440
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "set-brief",
+      "name": "Brand brief",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "brandBrief",
+              "type": "string",
+              "value": "We are a mid-market outdoor apparel brand booking creators for a spring hiking-gear campaign. We want creators whose content is genuinely about the outdoors, travel or active lifestyle, who talk to their audience like a friend rather than a billboard, and whose audience skews 25-40. Dealbreakers: anything built mainly on prank or shock content, crypto or gambling promotion, or an account whose engagement looks bought. We care more about a believable, engaged audience than raw follower count."
+            },
+            {
+              "id": "a2",
+              "name": "growthAlertPct",
+              "type": "number",
+              "value": 10
+            },
+            {
+              "id": "a3",
+              "name": "postsPerCreator",
+              "type": "number",
+              "value": 6
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "airtable-read",
+      "name": "Read creator roster",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "agg-roster",
+      "name": "Bundle the roster",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1690,
+        200
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "roster",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-lists",
+      "name": "Build the four handle lists",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1970,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Turn the Airtable roster into one handle list per platform.\nconst roster = $('Bundle the roster').first().json.roster || [];\nconst brief = $('Brand brief').first().json;\n\nconst field = (row, names) => {\n  const f = row && row.fields ? row.fields : (row || {});\n  for (const n of names) {\n    for (const k of Object.keys(f)) {\n      if (k.toLowerCase().replace(/[^a-z]/g, '') === n) {\n        const v = f[k];\n        if (v !== null && v !== undefined && String(v).trim() !== '') return String(v).trim();\n      }\n    }\n  }\n  return '';\n};\nconst bare = (v) => v.replace(/^.*(?:tiktok\\.com|x\\.com|twitter\\.com|instagram\\.com|youtube\\.com)\\/?/i, '')\n                     .replace(/^@/, '').replace(/\\/+$/, '').split('?')[0].trim();\n\nconst tiktokHandles = [], xHandles = [], youtubeChannels = [], instagramUsernames = [];\nfor (const row of roster) {\n  const tt = bare(field(row, ['tiktok', 'tiktokhandle']));\n  const xx = bare(field(row, ['x', 'twitter', 'xhandle']));\n  const ig = bare(field(row, ['instagram', 'instagramhandle', 'ighandle']));\n  let yt = field(row, ['youtube', 'youtubechannel', 'youtubehandle']);\n  if (tt) tiktokHandles.push(tt);\n  if (xx) xHandles.push(xx);\n  if (ig) instagramUsernames.push(ig);\n  if (yt) {\n    // The YouTube actor takes @handle, a full URL, or channel/UC...\n    if (!/^https?:\\/\\//i.test(yt) && !/^channel\\//i.test(yt)) yt = '@' + bare(yt);\n    youtubeChannels.push(yt);\n  }\n}\n\nconst uniq = (a) => [...new Set(a)];\nreturn [{\n  json: {\n    tiktokHandles: uniq(tiktokHandles),\n    xHandles: uniq(xHandles),\n    youtubeChannels: uniq(youtubeChannels),\n    instagramUsernames: uniq(instagramUsernames),\n    postsPerCreator: Number(brief.postsPerCreator) || 6,\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "http-tiktok",
+      "name": "Get TikTok stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2270,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~tiktok-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $json.tiktokHandles, onlyFound: true, columns: ['handle', 'nickname', 'verified', 'followerCount', 'heartCount', 'videoCount', 'bio', 'bioLink', 'isPrivate'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-x",
+      "name": "Get X stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2270,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~x-profile-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ profiles: $json.xHandles, onlyFound: true, columns: ['handle', 'displayName', 'bio', 'website', 'followersCount', 'followingCount', 'tweetCount', 'isProtected', 'profileUrl'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-youtube",
+      "name": "Get YouTube stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2270,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~youtube-channel-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channels: $json.youtubeChannels, onlyFound: true, expandRows: false, includeRecentVideos: 10, columns: ['handle', 'title', 'subscriberCount', 'videoCount', 'viewCount', 'country', 'recentVideos'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "http-instagram",
+      "name": "Get Instagram stats and posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        2270,
+        920
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ig-profile-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ usernames: $json.instagramUsernames, onlyFound: true, limit: Number($json.postsPerCreator), mediaType: 'posts', detail: 'basic', includeProfile: true, expandRows: true, columns: ['username', 'kind', 'full_name', 'bio', 'followers', 'following', 'posts_count', 'is_verified', 'external_url', 'url', 'posted_at', 'like_count', 'comment_count', 'view_count'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "merge-platforms",
+      "name": "Bring the four platforms together",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        2550,
+        680
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 4
+      }
+    },
+    {
+      "id": "agg-rows",
+      "name": "Bundle every platform row",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2870,
+        203
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "platformRows",
+        "options": {}
+      }
+    },
+    {
+      "id": "code-score",
+      "name": "Score each creator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3150,
+        203
+      ],
+      "parameters": {
+        "jsCode": "// Join every platform row back onto its roster creator, then score deterministically.\n// The AI never touches the numbers - it only writes prose from what this node computes.\nconst roster = $('Bundle the roster').first().json.roster || [];\nconst rows = $input.first().json.platformRows || [];\nconst brief = $('Brand brief').first().json;\nconst alertPct = Number(brief.growthAlertPct) || 10;\n\nconst key = (v) => String(v || '').trim().toLowerCase()\n  .replace(/^.*(?:tiktok\\.com|x\\.com|twitter\\.com|instagram\\.com|youtube\\.com)\\/?/i, '')\n  .replace(/^@/, '').replace(/^channel\\//, '').replace(/\\/+$/, '').split('?')[0];\nconst num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));\nconst field = (row, names) => {\n  const f = row && row.fields ? row.fields : (row || {});\n  for (const n of names) {\n    for (const k of Object.keys(f)) {\n      if (k.toLowerCase().replace(/[^a-z]/g, '') === n) {\n        const v = f[k];\n        if (v !== null && v !== undefined && String(v).trim() !== '') return v;\n      }\n    }\n  }\n  return '';\n};\n\n// --- sort the merged rows into per-platform maps, keyed on a normalised handle ---\nconst tiktok = {}, xs = {}, yt = {}, igProfile = {}, igPosts = {};\nfor (const r of rows) {\n  if (!r || typeof r !== 'object') continue;\n  if (r.kind === 'profile' || r.kind === 'post') {               // Instagram\n    const k = key(r.username || r.query);\n    if (!k) continue;\n    if (r.kind === 'profile') igProfile[k] = r;\n    else (igPosts[k] = igPosts[k] || []).push(r);\n  } else if (r.subscriberCount !== undefined || r.recentVideos !== undefined) {   // YouTube\n    const k = key(r.handle || r.query);\n    if (k) yt[k] = r;\n  } else if (r.heartCount !== undefined) {                        // TikTok\n    const k = key(r.handle || r.query);\n    if (k) tiktok[k] = r;\n  } else if (r.tweetCount !== undefined || r.followersCount !== undefined) {      // X\n    const k = key(r.handle || r.query);\n    if (k) xs[k] = r;\n  }\n}\n\nconst creators = [];\nfor (const row of roster) {\n  const name = String(field(row, ['name', 'creator', 'creatorname']) || '') || '(unnamed)';\n  const kTT = key(field(row, ['tiktok', 'tiktokhandle']));\n  const kX = key(field(row, ['x', 'twitter', 'xhandle']));\n  const kYT = key(field(row, ['youtube', 'youtubechannel', 'youtubehandle']));\n  const kIG = key(field(row, ['instagram', 'instagramhandle', 'ighandle']));\n\n  const tt = kTT ? tiktok[kTT] : null;\n  const xr = kX ? xs[kX] : null;\n  const yr = kYT ? yt[kYT] : null;\n  const ir = kIG ? igProfile[kIG] : null;\n  const iposts = (kIG && igPosts[kIG]) || [];\n\n  const platforms = {};\n  const flags = [];\n\n  // ---------- reach ----------\n  if (kTT) platforms.tiktok = { handle: kTT, found: !!tt, followers: tt ? num(tt.followerCount) : null,\n    posts: tt ? num(tt.videoCount) : null, totalLikes: tt ? num(tt.heartCount) : null,\n    verified: tt ? tt.verified : null, bio: tt ? tt.bio : null, private: tt ? tt.isPrivate : null };\n  if (kX) platforms.x = { handle: kX, found: !!xr, followers: xr ? num(xr.followersCount) : null,\n    following: xr ? num(xr.followingCount) : null, posts: xr ? num(xr.tweetCount) : null,\n    bio: xr ? xr.bio : null, protected: xr ? xr.isProtected : null };\n  if (kYT) platforms.youtube = { handle: yr ? yr.handle : kYT, found: !!yr,\n    subscribers: yr ? num(yr.subscriberCount) : null, videos: yr ? num(yr.videoCount) : null,\n    channelViews: yr ? num(yr.viewCount) : null, country: yr ? yr.country : null,\n    recentVideos: yr && Array.isArray(yr.recentVideos)\n      ? yr.recentVideos.slice(0, 5).map((v) => ({ title: v.videoTitle, views: num(v.videoViewCount),\n          published: v.videoPublishedText, duration: v.videoDurationText })) : [] };\n  if (kIG) platforms.instagram = { handle: kIG, found: !!ir, followers: ir ? num(ir.followers) : null,\n    following: ir ? num(ir.following) : null, posts: ir ? num(ir.posts_count) : null,\n    verified: ir ? ir.is_verified : null, bio: ir ? ir.bio : null, postsRead: iposts.length };\n\n  const reachParts = [\n    platforms.tiktok && platforms.tiktok.followers,\n    platforms.x && platforms.x.followers,\n    platforms.youtube && platforms.youtube.subscribers,\n    platforms.instagram && platforms.instagram.followers,\n  ].filter((n) => typeof n === 'number' && isFinite(n));\n  const totalReach = reachParts.reduce((a, b) => a + b, 0);\n\n  // ---------- engagement, only where the data actually allows it ----------\n  // Instagram: real per-post likes+comments. Signed-out Instagram returns null counts on some\n  // plain image posts, so average only over posts that carry a like count.\n  let engagementRate = null, engagementBasis = 'none - no per-post data available';\n  const scored = iposts.filter((p) => typeof num(p.like_count) === 'number');\n  if (scored.length && platforms.instagram && platforms.instagram.followers) {\n    const avg = scored.reduce((a, p) => a + num(p.like_count) + (num(p.comment_count) || 0), 0) / scored.length;\n    engagementRate = +(avg / platforms.instagram.followers * 100).toFixed(3);\n    engagementBasis = `Instagram, ${scored.length} of ${iposts.length} posts read carried like counts`;\n  } else if (platforms.youtube && platforms.youtube.found && platforms.youtube.subscribers\n             && platforms.youtube.recentVideos.length) {\n    const vs = platforms.youtube.recentVideos.filter((v) => typeof v.views === 'number');\n    if (vs.length) {\n      const avg = vs.reduce((a, v) => a + v.views, 0) / vs.length;\n      engagementRate = +(avg / platforms.youtube.subscribers * 100).toFixed(3);\n      engagementBasis = `YouTube proxy: average views on ${vs.length} recent uploads vs subscribers`;\n    }\n  } else if (platforms.tiktok && platforms.tiktok.found\n             && platforms.tiktok.totalLikes && platforms.tiktok.posts && platforms.tiktok.followers) {\n    const avg = platforms.tiktok.totalLikes / platforms.tiktok.posts;\n    engagementRate = +(avg / platforms.tiktok.followers * 100).toFixed(3);\n    engagementBasis = 'TikTok proxy: lifetime likes per video vs followers (not recent-post data)';\n  }\n\n  // ---------- growth vs the snapshot this workflow wrote last time ----------\n  const prevTotal = num(field(row, ['prevtotalreach']));\n  const lastChecked = field(row, ['lastchecked']);\n  let daysSince = null;\n  if (lastChecked) {\n    const t = new Date(lastChecked).getTime();\n    if (isFinite(t)) daysSince = Math.max(0, Math.round((Date.now() - t) / 86400000 * 10) / 10);\n  }\n  let growthPct = null, weeklyGrowthPct = null;\n  if (prevTotal && totalReach) {\n    growthPct = +((totalReach - prevTotal) / prevTotal * 100).toFixed(2);\n    weeklyGrowthPct = daysSince && daysSince >= 1\n      ? +(growthPct * 7 / daysSince).toFixed(2)\n      : growthPct;\n  }\n\n  const prevPer = {\n    tiktok: num(field(row, ['prevtiktokfollowers'])),\n    x: num(field(row, ['prevxfollowers'])),\n    youtube: num(field(row, ['prevyoutubesubs'])),\n    instagram: num(field(row, ['previnstagramfollowers'])),\n  };\n  const nowPer = {\n    tiktok: platforms.tiktok ? platforms.tiktok.followers : null,\n    x: platforms.x ? platforms.x.followers : null,\n    youtube: platforms.youtube ? platforms.youtube.subscribers : null,\n    instagram: platforms.instagram ? platforms.instagram.followers : null,\n  };\n  const perPlatformGrowth = {};\n  for (const p of Object.keys(nowPer)) {\n    if (prevPer[p] && nowPer[p]) {\n      const g = (nowPer[p] - prevPer[p]) / prevPer[p] * 100;\n      const w = daysSince && daysSince >= 1 ? g * 7 / daysSince : g;\n      perPlatformGrowth[p] = +w.toFixed(2);\n      // A real creator rarely adds a quarter of their audience in a week.\n      if (w > 25) flags.push(`${p}: +${w.toFixed(1)}% followers in a week - sudden jump, check for bought followers`);\n    }\n  }\n\n  // ---------- the rest of the red flags ----------\n  for (const [p, d] of Object.entries(platforms)) {\n    if (!d.found) flags.push(`not found on ${p} (handle \"${d.handle}\" returned nothing - wrong handle, renamed, or deleted)`);\n  }\n  if (platforms.x && platforms.x.protected) flags.push('X account is protected - posts are not public');\n  if (platforms.tiktok && platforms.tiktok.private) flags.push('TikTok account is private');\n  if (platforms.instagram && platforms.instagram.found && platforms.instagram.postsRead === 0)\n    flags.push('no Instagram posts readable while signed out - engagement could not be measured there');\n  if (engagementRate !== null && engagementRate < 0.5 && totalReach > 100000)\n    flags.push(`engagement ${engagementRate}% is low for an audience of ${totalReach.toLocaleString('en-US')}`);\n  for (const [p, d] of Object.entries(platforms)) {\n    const f = p === 'youtube' ? d.subscribers : d.followers;\n    if (f && totalReach && f / totalReach > 0.9 && Object.keys(platforms).length > 1)\n      flags.push(`${Math.round(f / totalReach * 100)}% of total reach sits on ${p} alone - single-platform dependency`);\n  }\n  if (platforms.x && platforms.x.followers && platforms.x.following\n      && platforms.x.following > platforms.x.followers)\n    flags.push('follows more X accounts than follow back - weak organic pull');\n\n  // ---------- deterministic 0-100 score ----------\n  const reachPts = totalReach <= 0 ? 0 : Math.max(0, Math.min(40, Math.round((Math.log10(totalReach) - 3) * 13.3)));\n  const engPts = engagementRate === null ? 15 : Math.min(40, Math.round(engagementRate * 8));\n  const breadthPts = Object.values(platforms).filter((d) => d.found).length * 5;\n  const vettingScore = Math.max(0, Math.min(100, reachPts + engPts + Math.min(20, breadthPts) - flags.length * 10));\n\n  creators.push({\n    name,\n    recordId: row && row.id ? row.id : null,\n    totalReach,\n    reachBreakdown: nowPer,\n    engagementRatePct: engagementRate,\n    engagementBasis,\n    growthPct,\n    weeklyGrowthPct,\n    perPlatformGrowth,\n    daysSinceLastCheck: daysSince,\n    isFirstCheck: !prevTotal,\n    vettingScore,\n    scoreParts: { reachPts, engPts, breadthPts: Math.min(20, breadthPts), flagPenalty: flags.length * 10 },\n    redFlags: flags,\n    platformsFound: Object.entries(platforms).filter(([, d]) => d.found).map(([p]) => p).join(', '),\n    platforms,\n    growthAlertPct: alertPct,\n    alertWorthy: weeklyGrowthPct !== null && weeklyGrowthPct > alertPct,\n    brandBrief: String(brief.brandBrief || ''),\n    checkedAt: new Date().toISOString(),\n  });\n}\n\nreturn [{ json: { creators } }];\n"
+      }
+    },
+    {
+      "id": "split-creators",
+      "name": "One creator at a time",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        3470,
+        200
+      ],
+      "parameters": {
+        "fieldToSplitOut": "creators",
+        "options": {}
+      }
+    },
+    {
+      "id": "llm-summary",
+      "name": "Write the fit summary",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        3750,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Brand brief:\n{{ $json.brandBrief || '(none filled in)' }}\n\nCreator to vet:\n{{ JSON.stringify($json) }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You vet social-media creators for a brand or agency that is deciding whether to book them. You are given ONE creator at a time, as JSON.\n\nEvery number in that JSON has already been computed for you. You must not recompute, estimate, extrapolate or invent any figure. Use only what is there, and quote numbers exactly as given. If a value is null, say the data was not available rather than guessing.\n\nWhat the fields mean:\n- `brandBrief` - the brand's own description of what it is looking for. This is what you judge fit against.\n- `totalReach` - followers/subscribers summed across the platforms on this creator's roster row. It is a sum of separate audiences, so it double-counts anyone who follows them in more than one place. Never call it \"unique people\" or \"audience size\".\n- `reachBreakdown` - per-platform followers (youtube is subscribers). A null means that platform is not on the roster row or was not found.\n- `engagementRatePct` and `engagementBasis` - read `engagementBasis` before you say anything about engagement, and state which platform it came from. An Instagram basis is real per-post likes and comments. A \"YouTube proxy\" is recent views against subscribers. A \"TikTok proxy\" is lifetime likes per video and is the weakest of the three - say so if that is the basis. If `engagementRatePct` is null, say engagement could not be measured.\n- `weeklyGrowthPct` and `perPlatformGrowth` - reach change since this workflow's previous check, normalised to a 7-day rate using `daysSinceLastCheck`. If `isFirstCheck` is true there is no history yet: say this is the baseline check and make no growth claims at all.\n- `vettingScore` (0-100) and `scoreParts` - a fixed formula, not your judgement: reach up to 40, engagement up to 40 (15 when unmeasurable), 5 per platform actually found up to 20, minus 10 per red flag. Do not dispute, recompute or re-weight it.\n- `redFlags` - already-detected problems. Treat each as true.\n- `platforms` - the raw per-platform detail, including bios and recent YouTube video titles. Use the bios and titles to judge what the creator actually makes content about.\n\nWrite exactly these four sections, as plain text, no markdown headers, no preamble:\n\nFIT: Two or three sentences on how well this creator matches `brandBrief` specifically. Ground it in their bios and recent content, not in their follower count. If the brief is empty, say no brand brief was filled in and judge nothing.\n\nAUDIENCE: Two sentences on reach and engagement, naming the platform each figure comes from and the basis of the engagement number.\n\nRED FLAGS: One short line per entry in `redFlags`, restated in plain language for a brand manager, with what it means for a booking decision. If `redFlags` is empty, write exactly: None detected.\n\nVERDICT: One line, starting with one of STRONG FIT, WORTH A CALL, WEAK FIT or DO NOT BOOK, then a half-sentence reason. Weigh the brand brief at least as heavily as the score - a high score with the wrong content focus is a weak fit."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3750,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "set-combine",
+      "name": "Combine score with summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4030,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "name",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.name }}"
+            },
+            {
+              "id": "c2",
+              "name": "vettingScore",
+              "type": "number",
+              "value": "={{ $('One creator at a time').item.json.vettingScore }}"
+            },
+            {
+              "id": "c3",
+              "name": "totalReach",
+              "type": "number",
+              "value": "={{ $('One creator at a time').item.json.totalReach }}"
+            },
+            {
+              "id": "c4",
+              "name": "engagementRatePct",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.engagementRatePct }}"
+            },
+            {
+              "id": "c5",
+              "name": "engagementBasis",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.engagementBasis }}"
+            },
+            {
+              "id": "c6",
+              "name": "weeklyGrowthPct",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.weeklyGrowthPct }}"
+            },
+            {
+              "id": "c7",
+              "name": "redFlags",
+              "type": "string",
+              "value": "={{ ($('One creator at a time').item.json.redFlags || []).join('\\n') || 'None detected' }}"
+            },
+            {
+              "id": "c8",
+              "name": "platformsFound",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.platformsFound }}"
+            },
+            {
+              "id": "c9",
+              "name": "fitSummary",
+              "type": "string",
+              "value": "={{ $json.text }}"
+            },
+            {
+              "id": "c10",
+              "name": "lastChecked",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.checkedAt }}"
+            },
+            {
+              "id": "c11",
+              "name": "prevTotalReach",
+              "type": "number",
+              "value": "={{ $('One creator at a time').item.json.totalReach }}"
+            },
+            {
+              "id": "c12",
+              "name": "prevTiktokFollowers",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.reachBreakdown.tiktok }}"
+            },
+            {
+              "id": "c13",
+              "name": "prevXFollowers",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.reachBreakdown.x }}"
+            },
+            {
+              "id": "c14",
+              "name": "prevYoutubeSubs",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.reachBreakdown.youtube }}"
+            },
+            {
+              "id": "c15",
+              "name": "prevInstagramFollowers",
+              "type": "string",
+              "value": "={{ $('One creator at a time').item.json.reachBreakdown.instagram }}"
+            },
+            {
+              "id": "c16",
+              "name": "alertWorthy",
+              "type": "boolean",
+              "value": "={{ $('One creator at a time').item.json.alertWorthy }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "airtable-update",
+      "name": "Update creator record",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        4330,
+        200
+      ],
+      "parameters": {
+        "operation": "update",
+        "base": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "name"
+          ],
+          "value": {
+            "name": "={{ $json.name }}",
+            "vettingScore": "={{ $json.vettingScore }}",
+            "totalReach": "={{ $json.totalReach }}",
+            "engagementRatePct": "={{ $json.engagementRatePct }}",
+            "engagementBasis": "={{ $json.engagementBasis }}",
+            "weeklyGrowthPct": "={{ $json.weeklyGrowthPct }}",
+            "redFlags": "={{ $json.redFlags }}",
+            "fitSummary": "={{ $json.fitSummary }}",
+            "platformsFound": "={{ $json.platformsFound }}",
+            "lastChecked": "={{ $json.lastChecked }}",
+            "prevTotalReach": "={{ $json.prevTotalReach }}",
+            "prevTiktokFollowers": "={{ $json.prevTiktokFollowers }}",
+            "prevXFollowers": "={{ $json.prevXFollowers }}",
+            "prevYoutubeSubs": "={{ $json.prevYoutubeSubs }}",
+            "prevInstagramFollowers": "={{ $json.prevInstagramFollowers }}"
+          },
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "airtableTokenApi": {
+          "name": "Airtable account"
+        }
+      }
+    },
+    {
+      "id": "if-growth",
+      "name": "Growing faster than the threshold?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4610,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "g1",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.alertWorthy }}",
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "slack-alert",
+      "name": "Alert: creator is growing fast",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4890,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=:chart_with_upwards_trend: *{{ $json.name }}* is up *{{ $json.weeklyGrowthPct }}%* this week\n\nTotal reach: {{ $json.totalReach }} across {{ $json.platformsFound }}\nEngagement: {{ $json.engagementRatePct }}% ({{ $json.engagementBasis }})\nVetting score: {{ $json.vettingScore }}/100\n\n*Red flags*\n{{ $json.redFlags }}\n\n{{ $json.fitSummary }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday 07:00": {
+      "main": [
+        [
+          {
+            "node": "Brand brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Or run it now": {
+      "main": [
+        [
+          {
+            "node": "Brand brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brand brief": {
+      "main": [
+        [
+          {
+            "node": "Read creator roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read creator roster": {
+      "main": [
+        [
+          {
+            "node": "Bundle the roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle the roster": {
+      "main": [
+        [
+          {
+            "node": "Build the four handle lists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build the four handle lists": {
+      "main": [
+        [
+          {
+            "node": "Get TikTok stats",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get X stats",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get YouTube stats",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Instagram stats and posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get TikTok stats": {
+      "main": [
+        [
+          {
+            "node": "Bring the four platforms together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get X stats": {
+      "main": [
+        [
+          {
+            "node": "Bring the four platforms together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get YouTube stats": {
+      "main": [
+        [
+          {
+            "node": "Bring the four platforms together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Get Instagram stats and posts": {
+      "main": [
+        [
+          {
+            "node": "Bring the four platforms together",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Bring the four platforms together": {
+      "main": [
+        [
+          {
+            "node": "Bundle every platform row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle every platform row": {
+      "main": [
+        [
+          {
+            "node": "Score each creator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score each creator": {
+      "main": [
+        [
+          {
+            "node": "One creator at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One creator at a time": {
+      "main": [
+        [
+          {
+            "node": "Write the fit summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the fit summary",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the fit summary": {
+      "main": [
+        [
+          {
+            "node": "Combine score with summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine score with summary": {
+      "main": [
+        [
+          {
+            "node": "Update creator record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update creator record": {
+      "main": [
+        [
+          {
+            "node": "Growing faster than the threshold?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Growing faster than the threshold?": {
+      "main": [
+        [
+          {
+            "node": "Alert: creator is growing fast",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

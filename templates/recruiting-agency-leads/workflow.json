@@ -1,0 +1,858 @@
+{
+  "name": "Recruiting agency lead finder: who's newly hiring in the roles you place",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Find recruiting agencies their next client: companies hiring in the roles they place\n\nFor recruitment and staffing agencies doing outbound.\n\n### How it works\n1. Reads target company domains and role families (for example engineering, sales) from Google Sheets.\n2. Company Hiring Signals checks who is newly hiring, in watchlist mode.\n3. A Code node keeps roles matching each company's role families and scores urgency 0-100.\n4. LinkedIn Company Lookup adds size and headquarters, best effort. An LLM writes a short pitch naming the exact open roles.\n5. Leads go to a `Leads` sheet sorted by urgency, the top 5 go to Slack, and a monthly run flags companies that stopped hiring.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on the three Apify HTTP nodes.\n2. Make a Google Sheet with tabs `Targets` (domain, roleFamilies, active) and `Leads` (header row only). Select it on all four Sheets nodes.\n3. Add your OpenAI key, or swap in any chat model. Without one the pitch falls back to a plain summary.\n4. Add Slack credentials and a channel to both Slack nodes.\n5. Test with 2-3 rows before the Monday run.\n\n### Customization\nEdit the urgency weights in the matching Code node. LinkedIn matching is a guess from the domain, so check the returned `website`. About $1.06 a week for 50 targets.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Your target list\nReads the `Targets` tab, drops rows marked `active: no`, and builds one batched list with each company's role keywords.",
+        "height": 390,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - Hiring check and scoring\nOne actor call in watchlist mode. A failure goes to Slack instead of crashing. Only newly open roles matching the company's role families are scored.",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - LinkedIn and the pitch\nBest-effort LinkedIn lookup for size and headquarters, then a 2-3 sentence pitch naming the open roles. Without an AI key the lead gets a plain summary.",
+        "height": 630,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2780,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "parameters": {
+        "content": "## 4 - Sheet and Slack\nLeads are sorted by urgency and written to `Leads`, matched on `domain` so reruns update rows. The top 5 go to Slack.",
+        "height": 390,
+        "width": 1100,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3920,
+        0
+      ],
+      "name": "Section 4"
+    },
+    {
+      "parameters": {
+        "content": "## 5 - Monthly cleanup\nOn the 1st, re-checks every company in `Leads` and marks the ones that stopped hiring in their role families as `stopped hiring`.",
+        "height": 390,
+        "width": 1660,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        670
+      ],
+      "name": "Section 5"
+    },
+    {
+      "name": "Every Monday 7am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read target companies",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Targets"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "name": "Only active rows",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1410,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-active",
+              "leftValue": "={{ ($json.active || '').toString().trim().toLowerCase() }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Build company list & role map",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1690,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Turn the Targets sheet rows into ONE clean, de-duplicated company list.\n//\n// The hiring-signal actor is called once for the WHOLE list below (not once per\n// row), so a 50-company sheet costs one actor start, not 50. Change the column\n// names here if your sheet calls them something else.\nconst DOMAIN_COLUMN = 'domain';\nconst ROLE_FAMILIES_COLUMN = 'roleFamilies';\n\nconst norm = (v) => String(v ?? '')\n  .trim().toLowerCase()\n  .replace(/^https?:\\/\\//, '')\n  .replace(/^www\\./, '')\n  .replace(/[/?#].*$/, '')\n  .replace(/:\\d+$/, '');\n\nconst titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1);\n\nconst seen = new Set();\nconst rows = [];\n\nfor (const item of $input.all()) {\n  const j = item.json;\n  const domain = norm(j[DOMAIN_COLUMN] ?? j.Domain ?? j.website ?? j.url);\n  if (!domain || !domain.includes('.') || seen.has(domain)) continue;\n  seen.add(domain);\n\n  const roleFamilies = String(j[ROLE_FAMILIES_COLUMN] ?? j.RoleFamilies ?? '')\n    .split(',')\n    .map((s) => s.trim().toLowerCase())\n    .filter(Boolean);\n\n  // Best-effort LinkedIn slug guess for section 4 - verified later against the\n  // `website` field LinkedIn itself returns, never assumed correct.\n  const linkedinName = titleCase(domain.replace(/\\.[a-z.]{2,}$/, ''));\n\n  rows.push({ domain, roleFamilies, linkedinName });\n}\n\nif (!rows.length) {\n  throw new Error(`No usable rows found. Expected a \"${DOMAIN_COLUMN}\" column and a \"${ROLE_FAMILIES_COLUMN}\" column.`);\n}\n\nreturn [{ json: {\n  count: rows.length,\n  domains: rows.map((r) => r.domain),\n  rows,\n} }];\n"
+      }
+    },
+    {
+      "name": "Check hiring signals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1990,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": {{ JSON.stringify($json.domains) }},\n  \"onlyFound\": false,\n  \"includeJobs\": true,\n  \"maxJobsPerCompany\": 50,\n  \"deltaMode\": true,\n  \"deltaName\": \"recruiting-agency-leads\",\n  \"columns\": [\"rowType\", \"domain\", \"companyName\", \"openRoles\", \"byDepartment\", \"firstRun\", \"newRolesSinceLastRun\", \"closedRolesSinceLastRun\", \"jobId\", \"jobTitle\", \"jobDepartment\", \"jobLocation\", \"jobPostedAt\", \"jobUrl\", \"isNewRole\", \"note\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "name": "Hiring check failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2270,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-error",
+              "leftValue": "={{ $json.error || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Slack: hiring check failed",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2550,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=⚠️ *Recruiting agency leads: hiring check failed*\n```{{ $json.error }}```\nNo leads were scored this run. Check the Apify token and the `Targets` sheet, then re-run.",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "name": "Match role families & score urgency",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2550,
+        440
+      ],
+      "parameters": {
+        "jsCode": "// Group hiring-signal rows back under their company, keep only companies that\n// are NEWLY hiring in THIS company's role families, then score urgency 0-100.\n//\n// Weights are plain and editable:\nconst WEIGHT_PER_MATCHING_ROLE = 15;   // how many matching roles are open\nconst WEIGHT_SENIOR_ROLE = 20;         // a senior/lead/staff/principal/head/director/vp title\nconst WEIGHT_FRESH_POSTING = 10;       // posted within the last 7 days\nconst SENIOR_KEYWORDS = ['senior', 'sr.', 'staff', 'lead', 'principal', 'head of', 'director', 'vp', 'vice president'];\n\n// NOTE: \"re-posted roles\" (a role that closed and reopened) is NOT scored here -\n// this actor's single-call output only has new/closed-since-last-run, not a\n// reposting history. See the .md Customization section for how to add it.\n\nconst listRows = $('Build company list & role map').first().json.rows;\nconst roleFamiliesByDomain = Object.fromEntries(listRows.map((r) => [r.domain, r.roleFamilies]));\nconst linkedinNameByDomain = Object.fromEntries(listRows.map((r) => [r.domain, r.linkedinName]));\n\nconst allRows = $input.all().map((i) => i.json);\nconst companies = {};\nfor (const row of allRows) {\n  if (!row.domain) continue;\n  companies[row.domain] = companies[row.domain] || { company: null, jobs: [] };\n  if (row.rowType === 'company' || row.companyName !== undefined && row.rowType !== 'job') {\n    if (!row.jobId) companies[row.domain].company = row;\n  }\n  if (row.rowType === 'job' || row.jobId) {\n    companies[row.domain].jobs.push(row);\n  }\n}\n\nconst out = [];\nfor (const [domain, rec] of Object.entries(companies)) {\n  const families = roleFamiliesByDomain[domain] || [];\n  if (!families.length) continue;\n\n  const isBaseline = Boolean(rec.company?.firstRun);\n  const matching = rec.jobs.filter((j) => {\n    const text = `${j.jobTitle || ''} ${j.jobDepartment || ''}`.toLowerCase();\n    const matchesFamily = families.some((f) => text.includes(f));\n    const isNew = isBaseline ? true : Boolean(j.isNewRole);\n    return matchesFamily && isNew;\n  });\n\n  if (!matching.length) continue;\n\n  const seniorCount = matching.filter((j) => {\n    const title = (j.jobTitle || '').toLowerCase();\n    return SENIOR_KEYWORDS.some((k) => title.includes(k));\n  }).length;\n\n  const now = Date.now();\n  const freshCount = matching.filter((j) => {\n    if (!j.jobPostedAt) return false;\n    const posted = new Date(j.jobPostedAt).getTime();\n    return Number.isFinite(posted) && (now - posted) <= 7 * 24 * 3600 * 1000;\n  }).length;\n\n  const score = Math.min(100,\n    matching.length * WEIGHT_PER_MATCHING_ROLE\n    + seniorCount * WEIGHT_SENIOR_ROLE\n    + freshCount * WEIGHT_FRESH_POSTING\n  );\n\n  out.push({ json: {\n    domain,\n    companyName: rec.company?.companyName || domain,\n    linkedinName: linkedinNameByDomain[domain] || domain,\n    roleFamilies: families.join(', '),\n    matchingRoleCount: matching.length,\n    seniorRoleCount: seniorCount,\n    freshRoleCount: freshCount,\n    isBaselineRun: isBaseline,\n    matchingTitles: matching.slice(0, 5).map((j) => j.jobTitle).filter(Boolean).join('; '),\n    matchingUrls: matching.slice(0, 5).map((j) => j.jobUrl).filter(Boolean),\n    urgencyScore: score,\n    checkedAt: new Date().toISOString(),\n  }});\n}\n\nreturn out;\n"
+      }
+    },
+    {
+      "name": "Enrich via LinkedIn (best-effort match)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2850,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~linkedin-company-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": [{{ JSON.stringify($json.linkedinName) }}],\n  \"onlyFound\": false,\n  \"columns\": [\"companyUrl\", \"name\", \"companySize\", \"employeesOnLinkedIn\", \"headquarters\", \"website\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "name": "Attach enrichment & build pitch inputs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3130,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Pair this LinkedIn row back with its scored company (same position - the\n// LinkedIn node ran once per incoming lead, in order) and build the pitch input.\nconst scored = $('Match role families & score urgency').item.json;\nconst li = $json || {};\n\nconst liWebsite = String(li.website || '').toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').replace(/\\/$/, '');\nconst linkedinMatch = li.companyUrl && liWebsite && liWebsite.includes(scored.domain) ? 'confirmed'\n  : li.companyUrl ? 'review' : 'not found';\n\nreturn [{ json: {\n  ...scored,\n  linkedinUrl: li.companyUrl || '',\n  companySize: li.companySize || '',\n  employeesOnLinkedIn: li.employeesOnLinkedIn || null,\n  headquarters: li.headquarters || '',\n  linkedinMatch,\n} }];\n"
+      }
+    },
+    {
+      "name": "Write the pitch",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        3410,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=You write a short outbound message from a recruitment agency to a hiring manager.\n\nTHE COMPANY\nCompany: {{ $json.companyName }}\nDomain: {{ $json.domain }}\nHeadquarters: {{ $json.headquarters || 'unknown' }}\nCompany size: {{ $json.companySize || 'unknown' }}\nUrgency score (0-100): {{ $json.urgencyScore }}\n\nWHAT WE KNOW (measured from their own public job board)\nOpen roles newly matching our placements: {{ $json.matchingRoleCount }}\nRole titles: {{ $json.matchingTitles || 'not listed' }}\nSenior roles among them: {{ $json.seniorRoleCount }}\nPosted in the last 7 days: {{ $json.freshRoleCount }}\n\nHOW TO WRITE IT\n1. Sentence one: name the exact role(s) they are hiring for right now.\n2. Sentence two: one reason this is a good moment to talk to a recruiter (senior role, several open at once, or freshly posted).\n3. Sentence three: a low-pressure offer to send 2-3 pre-vetted candidates this week.\n\nNo greeting, no sign-off, no subject line - just the three sentences. Do not invent facts not given above."
+      }
+    },
+    {
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        3410,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0.4
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "name": "Finalize lead record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3690,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Attach the AI pitch (or a plain fallback if the credential is left empty /\n// the LLM step didn't run) and finish the lead record.\nconst pitch = String($json.text || '').trim();\n\nreturn [{ json: {\n  ...$json,\n  pitch: pitch || `${$json.companyName} has ${$json.matchingRoleCount} new role(s) matching your placements: ${$json.matchingTitles || 'see careers page'}.`,\n  text: undefined,\n} }];\n"
+      }
+    },
+    {
+      "name": "Sort by urgency score",
+      "type": "n8n-nodes-base.sort",
+      "typeVersion": 1,
+      "position": [
+        3990,
+        200
+      ],
+      "parameters": {
+        "sortFieldsUi": {
+          "sortField": [
+            {
+              "fieldName": "urgencyScore",
+              "order": "descending"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Write to Leads sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4270,
+        200
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{$json.domain}}",
+            "companyName": "={{$json.companyName}}",
+            "urgencyScore": "={{$json.urgencyScore}}",
+            "matchingRoleCount": "={{$json.matchingRoleCount}}",
+            "matchingTitles": "={{$json.matchingTitles}}",
+            "roleFamilies": "={{$json.roleFamilies}}",
+            "headquarters": "={{$json.headquarters}}",
+            "companySize": "={{$json.companySize}}",
+            "linkedinMatch": "={{$json.linkedinMatch}}",
+            "linkedinUrl": "={{$json.linkedinUrl}}",
+            "pitch": "={{$json.pitch}}",
+            "status": "active",
+            "checkedAt": "={{$json.checkedAt}}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "name": "Top 5 only",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        4550,
+        200
+      ],
+      "parameters": {
+        "maxItems": 5
+      }
+    },
+    {
+      "name": "Slack: top 5 urgent leads",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        4830,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*{{ $json.urgencyScore }}/100 - {{ $json.companyName }}* ({{ $json.domain }})\n*Matching roles:* {{ $json.matchingTitles || $json.matchingRoleCount + ' open role(s)' }}\n*Size / HQ:* {{ $json.companySize || 'unknown' }} / {{ $json.headquarters || 'unknown' }}\n{{ $json.linkedinMatch === 'review' ? '⚠️ LinkedIn match unverified - double-check before pitching.\\n' : '' }}>{{ $json.pitch }}\n\n{{ $json.matchingUrls && $json.matchingUrls[0] ? $json.matchingUrls[0] : '' }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "name": "1st of month 8am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        850,
+        870
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 1 * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Read Leads sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1130,
+        870
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "name": "Build cleanup company list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1410,
+        870
+      ],
+      "parameters": {
+        "jsCode": "// Build one batch call covering every company currently in the Leads sheet\n// that isn't already marked stopped, carrying each row's role families\n// forward (stored on the Leads row when it was first written) so we can\n// re-apply the same family filter here.\nconst seen = new Set();\nconst rows = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  const domain = String(j.domain || '').trim().toLowerCase();\n  if (!domain || seen.has(domain) || (j.status || '').toLowerCase() === 'stopped hiring') continue;\n  seen.add(domain);\n  const roleFamilies = String(j.roleFamilies || '')\n    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n  rows.push({ domain, row_number: j.row_number, roleFamilies });\n}\nreturn [{ json: { count: rows.length, domains: rows.map((r) => r.domain), rows } }];\n"
+      }
+    },
+    {
+      "name": "Re-check hiring signals (cleanup)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1690,
+        870
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": {{ JSON.stringify($json.domains) }},\n  \"onlyFound\": false,\n  \"includeJobs\": true,\n  \"maxJobsPerCompany\": 50,\n  \"deltaMode\": true,\n  \"deltaName\": \"recruiting-agency-leads\",\n  \"columns\": [\"rowType\", \"domain\", \"companyName\", \"openRoles\", \"jobId\", \"jobTitle\", \"jobDepartment\"]\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "name": "Flag companies that stopped hiring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1970,
+        870
+      ],
+      "parameters": {
+        "jsCode": "// Keep only companies with no open role left matching their own role\n// families - these have effectively stopped hiring for this agency.\nconst familiesByDomain = Object.fromEntries(\n  $('Build cleanup company list').first().json.rows.map((r) => [r.domain, r.roleFamilies])\n);\n\nconst companies = {};\nfor (const item of $input.all()) {\n  const j = item.json;\n  if (j.error) continue; // a failed re-check is not evidence they stopped hiring\n  if (!j.domain) continue;\n  companies[j.domain] = companies[j.domain] || { jobs: [] };\n  if (j.jobId) companies[j.domain].jobs.push(j);\n}\n\nconst out = [];\nfor (const [domain, rec] of Object.entries(companies)) {\n  const families = familiesByDomain[domain] || [];\n  if (!families.length) continue;\n  const stillMatching = rec.jobs.some((j) => {\n    const text = `${j.jobTitle || ''} ${j.jobDepartment || ''}`.toLowerCase();\n    return families.some((f) => text.includes(f));\n  });\n  if (stillMatching) continue;\n  out.push({ json: { domain, status: 'stopped hiring', checkedAt: new Date().toISOString() } });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "name": "Mark leads as stopped hiring",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2250,
+        870
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{$json.domain}}",
+            "status": "={{$json.status}}",
+            "checkedAt": "={{$json.checkedAt}}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the pitch",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday 7am": {
+      "main": [
+        [
+          {
+            "node": "Read target companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read target companies": {
+      "main": [
+        [
+          {
+            "node": "Only active rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only active rows": {
+      "main": [
+        [
+          {
+            "node": "Build company list & role map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build company list & role map": {
+      "main": [
+        [
+          {
+            "node": "Check hiring signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check hiring signals": {
+      "main": [
+        [
+          {
+            "node": "Hiring check failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hiring check failed?": {
+      "main": [
+        [
+          {
+            "node": "Slack: hiring check failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Match role families & score urgency",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match role families & score urgency": {
+      "main": [
+        [
+          {
+            "node": "Enrich via LinkedIn (best-effort match)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich via LinkedIn (best-effort match)": {
+      "main": [
+        [
+          {
+            "node": "Attach enrichment & build pitch inputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach enrichment & build pitch inputs": {
+      "main": [
+        [
+          {
+            "node": "Write the pitch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the pitch": {
+      "main": [
+        [
+          {
+            "node": "Finalize lead record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize lead record": {
+      "main": [
+        [
+          {
+            "node": "Sort by urgency score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sort by urgency score": {
+      "main": [
+        [
+          {
+            "node": "Write to Leads sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write to Leads sheet": {
+      "main": [
+        [
+          {
+            "node": "Top 5 only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Top 5 only": {
+      "main": [
+        [
+          {
+            "node": "Slack: top 5 urgent leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1st of month 8am": {
+      "main": [
+        [
+          {
+            "node": "Read Leads sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Leads sheet": {
+      "main": [
+        [
+          {
+            "node": "Build cleanup company list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build cleanup company list": {
+      "main": [
+        [
+          {
+            "node": "Re-check hiring signals (cleanup)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-check hiring signals (cleanup)": {
+      "main": [
+        [
+          {
+            "node": "Flag companies that stopped hiring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag companies that stopped hiring": {
+      "main": [
+        [
+          {
+            "node": "Mark leads as stopped hiring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

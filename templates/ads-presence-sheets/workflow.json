@@ -1,0 +1,284 @@
+{
+  "name": "Check which companies run Google, LinkedIn and Meta ads from a Google Sheet",
+  "nodes": [
+    {
+      "id": "sticky-intro",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        -80
+      ],
+      "parameters": {
+        "content": "## Check which companies run ads\nReads a list of company domains from a Google Sheet, checks each one against Google Ads Transparency Center, the LinkedIn Ad Library, Meta's Ad Library, Microsoft's Ad Library and Snapchat's Ads Library in a single actor run, then writes Yes/No per platform back into the same sheet.\n\nMade by the actor's author. Actor page: https://apify.com/accountable_eel/ads-presence-unified-lookup",
+        "height": 370,
+        "width": 420,
+        "color": 4
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        160
+      ],
+      "parameters": {
+        "content": "### Setup\n1. Add your Apify API token as a **Header Auth** credential on the \"Check ad presence\" node — header name `Authorization`, value `Bearer <your Apify token>`. Get a token at apify.com/account/integrations.\n2. Connect your own Google Sheets account on both Sheets nodes.\n3. Point \"Read domains\" and \"Write results\" at your sheet.\n4. Run it manually, or add a Schedule Trigger before \"Read domains\" to check weekly.",
+        "height": 420,
+        "width": 1010,
+        "color": 5
+      }
+    },
+    {
+      "id": "sticky-sheet-note",
+      "name": "Your sheet needs a domain column",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -260
+      ],
+      "parameters": {
+        "content": "Your sheet needs a `domain` column with one company domain or name per row (e.g. `nike.com`). Results are written back by matching on that same `domain` column, so add empty columns for the results if you want fixed column order: `googleAds`, `linkedinAds`, `metaAds`, `lastChecked`.",
+        "height": 350,
+        "width": 320,
+        "color": 7
+      }
+    },
+    {
+      "id": "sticky-meta-note",
+      "name": "Optional Meta token",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        240,
+        -260
+      ],
+      "parameters": {
+        "content": "Meta Ads needs your own Meta Ad Library API access token — optional. Without it, Meta is skipped gracefully for every row (reported as \"not checked\", never a failure, never charged). Apply at developers.facebook.com/docs/graph-api/reference/ads_archive and add it to the JSON body below if you have one.",
+        "height": 840,
+        "width": 590,
+        "color": 7
+      }
+    },
+    {
+      "id": "manual-trigger",
+      "name": "When clicking 'Execute workflow'",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        440
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "read-domains",
+      "name": "Read domains",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -200,
+        440
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "collect-domains",
+      "name": "Collect domains",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        40,
+        440
+      ],
+      "parameters": {
+        "aggregate": "aggregateIndividualFields",
+        "fieldsToAggregate": {
+          "fieldToAggregate": [
+            {
+              "fieldToAggregate": "domain",
+              "renameField": true,
+              "outputFieldName": "domains"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "check-ad-presence",
+      "name": "Check ad presence",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~ads-presence-unified-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"domains\": {{ JSON.stringify($json.domains) }}\n}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "write-results",
+      "name": "Write results",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        540,
+        440
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "Your Google Sheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "domain": "={{ $json.query }}",
+            "googleAds": "={{ $json.googleAdsFound ? 'Yes' : 'No' }}",
+            "linkedinAds": "={{ $json.linkedinAdsFound ? 'Yes' : 'No' }}",
+            "metaAds": "={{ $json.metaAdsFound ? 'Yes' : 'No' }}",
+            "lastChecked": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [
+            "domain"
+          ],
+          "schema": [
+            {
+              "id": "domain",
+              "displayName": "domain",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "googleAds",
+              "displayName": "googleAds",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "linkedinAds",
+              "displayName": "linkedinAds",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "metaAds",
+              "displayName": "metaAds",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lastChecked",
+              "displayName": "lastChecked",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "When clicking 'Execute workflow'": {
+      "main": [
+        [
+          {
+            "node": "Read domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read domains": {
+      "main": [
+        [
+          {
+            "node": "Collect domains",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect domains": {
+      "main": [
+        [
+          {
+            "node": "Check ad presence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ad presence": {
+      "main": [
+        [
+          {
+            "node": "Write results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

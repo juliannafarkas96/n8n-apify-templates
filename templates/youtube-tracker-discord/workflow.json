@@ -1,0 +1,371 @@
+{
+  "name": "Get a Discord alert when a tracked YouTube channel's subscribers jump or it posts",
+  "nodes": [
+    {
+      "id": "sticky-about",
+      "name": "What this does",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        -300
+      ],
+      "parameters": {
+        "content": "## YouTube channel tracker -> Discord\nWatches a list of YouTube channels on a schedule and pings Discord when a channel's subscriber count jumps or it posts a new video.\n\nPowered by the [YouTube Channel Scraper: Stats & Recent Videos](https://apify.com/accountable_eel/youtube-channel-lookup) Apify actor.",
+        "height": 410,
+        "width": 340
+      }
+    },
+    {
+      "id": "sticky-setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        0
+      ],
+      "parameters": {
+        "content": "## Setup\n1. Add your Apify API token as a **Header Auth** credential on \"Get channel stats\" (name `Authorization`, value `Bearer YOUR_APIFY_TOKEN`).\n2. Create a **Data table** named `YouTube channel tracker` (Overview -> Data tables -> New) with 3 columns: `channelId` (string), `subscriberCount` (number), `lastVideoId` (string). This is the workflow's memory of each channel's last-seen stats.\n3. Add your Discord webhook credential on \"Alert Discord\".\n4. Activate the workflow (hourly by default, editable on the Schedule Trigger).\n\nFirst run has nothing to compare against, so every tracked channel alerts once to set the baseline — from the second run on, you only hear about real changes.",
+        "height": 300,
+        "width": 330
+      }
+    },
+    {
+      "id": "sticky-channels",
+      "name": "Channels note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        -300
+      ],
+      "parameters": {
+        "content": "## Add the channels you're tracking here\nOne per line: a handle (`@MrBeast`), a full URL, or a `channel/UC...` ID.",
+        "height": 440,
+        "width": 810
+      }
+    },
+    {
+      "id": "sticky-discord",
+      "name": "Discord note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        540,
+        -300
+      ],
+      "parameters": {
+        "content": "## Discord\nPaste your channel's webhook URL into the Discord credential on \"Alert Discord\".",
+        "height": 440,
+        "width": 810
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -360,
+        160
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-channels",
+      "name": "Set channels to track",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -140,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1a1b1c1-0010-4000-8000-000000000001",
+              "name": "channels",
+              "type": "string",
+              "value": "@MrBeast\n@mkbhd\n@Veritasium"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "http-youtube",
+      "name": "Get channel stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        100,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~youtube-channel-lookup/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channels: $json.channels.split('\\n').map(c => c.trim()).filter(c => c), includeRecentVideos: 1, onlyFound: true, columns: ['channelId', 'handle', 'title', 'subscriberCount', 'recentVideos'] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "datatable-get",
+      "name": "Compare to last run",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "alwaysOutputData": true,
+      "position": [
+        340,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "YouTube channel tracker"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "channelId",
+              "condition": "eq",
+              "keyValue": "={{ $json.channelId }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      }
+    },
+    {
+      "id": "if-changed",
+      "name": "Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        580,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-subs",
+              "leftValue": "={{ $('Get channel stats').item.json.subscriberCount }}",
+              "rightValue": "={{ $json.subscriberCount }}",
+              "operator": {
+                "type": "number",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "cond-video",
+              "leftValue": "={{ $('Get channel stats').item.json.recentVideos?.[0]?.videoId ?? '' }}",
+              "rightValue": "={{ $json.lastVideoId ?? '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "discord-send",
+      "name": "Alert Discord",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        820,
+        -140
+      ],
+      "parameters": {
+        "resource": "message",
+        "guildId": "",
+        "channelId": "",
+        "content": "=📺 **{{ $('Get channel stats').item.json.title }}** update!\n👥 Subscribers: {{ $('Get channel stats').item.json.subscriberCount }} (was {{ $json.subscriberCount ?? 'unknown' }})\n🎬 Latest video: {{ $('Get channel stats').item.json.recentVideos?.[0]?.videoTitle ?? 'no recent upload' }}\n🔗 https://youtube.com/{{ $('Get channel stats').item.json.handle }}"
+      },
+      "credentials": {
+        "discordWebhookApi": {
+          "name": "Discord webhook"
+        }
+      },
+      "webhookId": "c71b6f0c-5302-469a-b547-7d7bf8231523"
+    },
+    {
+      "id": "datatable-upsert",
+      "name": "Save latest stats",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1060,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "YouTube channel tracker"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "channelId",
+              "condition": "eq",
+              "keyValue": "={{ $('Get channel stats').item.json.channelId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "channelId": "={{ $('Get channel stats').item.json.channelId }}",
+            "subscriberCount": "={{ $('Get channel stats').item.json.subscriberCount }}",
+            "lastVideoId": "={{ $('Get channel stats').item.json.recentVideos?.[0]?.videoId ?? '' }}"
+          },
+          "schema": [
+            {
+              "id": "channelId",
+              "displayName": "channelId",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "subscriberCount",
+              "displayName": "subscriberCount",
+              "required": false,
+              "defaultMatch": false,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lastVideoId",
+              "displayName": "lastVideoId",
+              "required": false,
+              "defaultMatch": false,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set channels to track",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set channels to track": {
+      "main": [
+        [
+          {
+            "node": "Get channel stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get channel stats": {
+      "main": [
+        [
+          {
+            "node": "Compare to last run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare to last run": {
+      "main": [
+        [
+          {
+            "node": "Changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Changed?": {
+      "main": [
+        [
+          {
+            "node": "Alert Discord",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save latest stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Discord": {
+      "main": [
+        [
+          {
+            "node": "Save latest stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

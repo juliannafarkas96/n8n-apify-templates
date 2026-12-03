@@ -1,0 +1,416 @@
+{
+  "name": "Find a contact and write a cold-email opener from a real hiring signal",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Find a contact and write a cold-email opener from a real hiring signal\n\nFor sales reps and founders doing outbound.\n\n### How it works\n1. Enter a company domain in the form.\n2. Three Apify actors run in parallel: website contacts, the company's email format and a recent hiring signal. A lookup that finds nothing is free.\n3. An AI agent picks the best contact it can find, completes the address from the company's email format and drafts a 2-3 sentence opener anchored on a real, recent job posting.\n4. The result goes to Slack or a Google Sheet.\n\nThe agent invents nothing: every name, address, title and number must come from the scraped data, and it returns an empty field plus a reason when it finds nothing.\n\n### Setup\n1. Create ONE Header Auth credential `Apify token` (`Authorization` / `Bearer YOUR_APIFY_TOKEN`) and select it on all three HTTP Request nodes.\n2. Add your OpenAI key to \"OpenAI Chat Model\", or swap in Google Gemini (free AI Studio key).\n3. Pick ONE output and delete the other. Slack needs a credential and a channel; Sheets needs the header row `contact name | email | opener | source domain`.\n\n### Check before you send\nAn inferred address (`emailIsInferred: true`) is an educated guess from the company's format, not a verified mailbox. These actors never probe mailboxes, so read the opener and check the contact first.\n\nMade by the actors' author.",
+        "height": 700,
+        "width": 700,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "name": "Overview"
+    },
+    {
+      "parameters": {
+        "content": "## 1 - Domain in, three lookups\nA form takes the domain. Contacts, email format and hiring signal are fetched in parallel and merged.",
+        "height": 870,
+        "width": 820,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ],
+      "name": "Section 1"
+    },
+    {
+      "parameters": {
+        "content": "## 2 - AI opener\nBundles the results. The agent returns one JSON object: best contact, address and opener, or an empty field with a reason.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        0
+      ],
+      "name": "Section 2"
+    },
+    {
+      "parameters": {
+        "content": "## 3 - Pick one output\nSlack or Google Sheets. Keep one and delete the other. Check the AI's contact guess before you email anyone.",
+        "height": 630,
+        "width": 560,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2240,
+        0
+      ],
+      "name": "Section 3"
+    },
+    {
+      "id": "Enter a company domain",
+      "name": "Enter a company domain",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        850,
+        200
+      ],
+      "parameters": {
+        "formTitle": "Find a contact and a hiring signal",
+        "formDescription": "Enter one company domain. You'll get back a contact, their likely email and a cold-email opener based on a real open role.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "domain",
+              "placeholder": "acme.com",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Find contacts on the website",
+      "name": "Find contacts on the website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~website-contact-extractor/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"websites\": [\"{{ $json.domain }}\"],\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Work out the email format",
+      "name": "Work out the email format",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        440
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~email-pattern-finder/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"people\": [\"Jane Doe, {{ $json.domain }}\"],\n  \"verify\": true,\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Find a recent hiring signal",
+      "name": "Find a recent hiring signal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        680
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/accountable_eel~company-hiring-signal/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"companies\": [\"{{ $json.domain }}\"],\n  \"includeJobs\": true,\n  \"maxJobsPerCompany\": 3,\n  \"maxResults\": 5\n}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Apify token"
+        }
+      }
+    },
+    {
+      "id": "Bring the three results together",
+      "name": "Bring the three results together",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1410,
+        440
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      }
+    },
+    {
+      "id": "Bundle it for the AI",
+      "name": "Bundle it for the AI",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1710,
+        200
+      ],
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "research",
+        "options": {}
+      }
+    },
+    {
+      "id": "Write the cold-email opener",
+      "name": "Write the cold-email opener",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        1990,
+        200
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Company domain: {{ $('Enter a company domain').item.json.domain }}\n\nResearch data from the three actors:\n{{ JSON.stringify($json.research) }}",
+        "options": {
+          "systemMessage": "You are an SDR research assistant. You receive raw JSON from three Apify actors about ONE company domain, and you write the opening lines of a cold email.\n\nThe data you get:\n1. Website Contact Scraper rows (one per site) - `emails` (each with `email`, `isRoleAddress`, `onSiteDomain`, `sourcePage`), `primaryEmail`, `linkedinUrl`, `contactFormUrl`, `addressText`, `pagesRead`.\n2. Email Pattern Finder rows - `mostLikelyPattern` (e.g. \"first.last\"), `hasMailRoute`, `mxProvider`, `isCatchAll`, `confidence`. IMPORTANT: this actor was deliberately queried with the placeholder name \"Jane Doe\" purely to make the company's address FORMAT visible. Any address containing \"jane\", \"doe\" or \"jane.doe\" is a dummy. NEVER output it and never treat \"Jane Doe\" as a real contact.\n3. Company Hiring Signals rows - a `rowType: \"company\"` row (`openRoles`, `byDepartment`, `byLocation`, `newestPostingAt`, `careersUrl`, `companyName`) and `rowType: \"job\"` rows (`jobTitle`, `jobDepartment`, `jobLocation`, `jobPostedAt`, `jobUrl`).\n\nYour job, in order:\n1. CONTACT. Pick the single best contact point that is actually present in the data. Prefer a personal address on the company's own domain (`onSiteDomain: true` and `isRoleAddress: false`); otherwise fall back to the most relevant role inbox on the company's own domain. Ignore addresses whose `onSiteDomain` is false - those belong to other organisations (regulators, vendors) and are not the company's contacts.\n2. EMAIL. If, and only if, a real person's name appears in the scraped data, you may apply `mostLikelyPattern` to that name to construct their address - and you must then set \"emailIsInferred\": true and report the pattern you used. If no real person's name is present, use a real address found on the site verbatim and set \"emailIsInferred\": false. Never apply the pattern to a name you did not find in the data.\n3. HIRING SIGNAL. Choose ONE concrete, recent hiring fact from the Company Hiring Signals rows - a specific `jobTitle` (with its location or department), or the total `openRoles` plus the department hiring most. Quote it accurately. Use the `jobUrl`/`careersUrl` as the source.\n4. OPENER. Write 2-3 sentences of a cold-email opener that anchors on that hiring signal, in the style of \"I saw you're hiring a <role> in <place> - ...\". Plain, specific, no exclamation marks, no flattery, no fake familiarity, no \"I hope this finds you well\". Do not pitch a product; just earn the reply.\n\nHARD RULES\n- Invent NOTHING. Every name, email, job title, location and number must trace back to the JSON you were given.\n- If the data contains no usable contact, set \"contactEmail\" to \"\" and explain why in \"notes\". Do the same for the opener if there is no hiring signal. An empty, honest result is correct; a plausible guess is not.\n- Reply with ONE JSON object and nothing else - no prose, no markdown fence:\n{\"contactName\": \"\", \"contactRole\": \"\", \"contactEmail\": \"\", \"emailIsInferred\": false, \"emailPatternUsed\": \"\", \"hiringSignal\": \"\", \"hiringSignalUrl\": \"\", \"opener\": \"\", \"sourceDomain\": \"\", \"notes\": \"\"}"
+        }
+      }
+    },
+    {
+      "id": "OpenAI Chat Model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1990,
+        440
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "Send to Slack",
+      "name": "Send to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2310,
+        200
+      ],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": ""
+        },
+        "text": "=*New cold-email draft for {{ JSON.parse($json.output).sourceDomain }}*\n\n*Contact:* {{ JSON.parse($json.output).contactName || '(no name found)' }} {{ JSON.parse($json.output).contactRole ? '- ' + JSON.parse($json.output).contactRole : '' }}\n*Email:* {{ JSON.parse($json.output).contactEmail || '(none found)' }}{{ JSON.parse($json.output).emailIsInferred ? ' _(inferred from the ' + JSON.parse($json.output).emailPatternUsed + ' pattern - verify before sending)_' : '' }}\n*Hiring signal:* {{ JSON.parse($json.output).hiringSignal }}\n{{ JSON.parse($json.output).hiringSignalUrl }}\n\n*Opener:*\n>{{ JSON.parse($json.output).opener }}\n\n{{ JSON.parse($json.output).notes ? '_Notes: ' + JSON.parse($json.output).notes + '_' : '' }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "id": "Add row to Google Sheets",
+      "name": "Add row to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2310,
+        440
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "contact name": "={{ JSON.parse($json.output).contactName }}",
+            "email": "={{ JSON.parse($json.output).contactEmail }}",
+            "opener": "={{ JSON.parse($json.output).opener }}",
+            "source domain": "={{ JSON.parse($json.output).sourceDomain }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Enter a company domain": {
+      "main": [
+        [
+          {
+            "node": "Find contacts on the website",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Work out the email format",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Find a recent hiring signal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find contacts on the website": {
+      "main": [
+        [
+          {
+            "node": "Bring the three results together",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work out the email format": {
+      "main": [
+        [
+          {
+            "node": "Bring the three results together",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Find a recent hiring signal": {
+      "main": [
+        [
+          {
+            "node": "Bring the three results together",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Bring the three results together": {
+      "main": [
+        [
+          {
+            "node": "Bundle it for the AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bundle it for the AI": {
+      "main": [
+        [
+          {
+            "node": "Write the cold-email opener",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Write the cold-email opener",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the cold-email opener": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Add row to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
